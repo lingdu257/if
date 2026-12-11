@@ -68,14 +68,13 @@ jobs:
                                   // No display, projection, camera, input frames, storage, or transmission.
                                   if(testMode!=0){
                                       codec=MediaCodec.createEncoderByType("video/avc");
-                                      codecRef.set(codec);
                                       MediaFormat f=MediaFormat.createVideoFormat("video/avc",320,240);
                                       f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
                                       f.setInteger(MediaFormat.KEY_BIT_RATE,256000);
                                       f.setInteger(MediaFormat.KEY_FRAME_RATE,15);
                                       f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
                                       codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
-                                      surface=codec.createInputSurface();surfaceRef.set(surface);
+                                      surface=codec.createInputSurface();
                                       check(surface.isValid(),"invalid input surface");
                                       field(service,"codec").set(instance,codec);
                                       field(service,"surface").set(instance,surface);
