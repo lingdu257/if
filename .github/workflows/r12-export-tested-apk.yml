@@ -1,0 +1,33 @@
+name: Export existing R12 verified test APK
+on:
+  push:
+    paths:
+      - '.github/workflows/r12-export-tested-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Retrieve exact tested APK without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/lingdu257/if/releases/477761750 --jq '.draft' | grep -Fx true
+          mkdir -p "$RUNNER_TEMP/r12-export"
+          cd "$RUNNER_TEMP/r12-export"
+          gh api -H 'Accept: application/octet-stream' repos/lingdu257/if/releases/assets/864071550 > R12_RESOURCE_CHECK_TESTONLY.apk
+          test "$(stat -c %s R12_RESOURCE_CHECK_TESTONLY.apk)" -eq 16809
+          printf '%s  %s\n' 2dc7be8e5f5f78124590e30eb4187e5d4c0caa4bd07ce22d2700f4c6e986e49e R12_RESOURCE_CHECK_TESTONLY.apk | sha256sum -c -
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify R12_RESOURCE_CHECK_TESTONLY.apk
+      - name: Save only the previously tested permissionless verifier
+        uses: actions/upload-artifact@v4
+        with:
+          name: R12_RESOURCE_CHECK_TESTONLY
+          path: ${{ runner.temp }}/r12-export/R12_RESOURCE_CHECK_TESTONLY.apk
+          if-no-files-found: error
+          retention-days: 1
