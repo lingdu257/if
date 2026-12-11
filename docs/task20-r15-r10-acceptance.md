@@ -21,3 +21,11 @@ This is evidence of class loading from the pinned merged host archive with no ca
 - Any revised candidate needs scoped regression and dependency review.
 - Before any production acceptance: explicit per-session user authorization, visible activity indicator, immediate user-controlled disconnect, fail-closed cleanup, no silent restart, no persistent authorization, and existing V52 functional regression.
 - Task20 remains open; Task21 not started.
+
+## API 36 platform declaration audit
+- SDK declaration audit run: https://github.com/lingdu257/if/actions/runs/48897133745 (success).
+- Exact frozen DEX SHA verified; SDK android.jar SHA-256 d9eb9da824d9e247a352f570f01e1169e725b2954bca9e283a71786c59b59f9a.
+- 672 archive member references and 272 platform member references resolved in their respective static audits; 944 total. SDK type audit: 100/107 present in SDK stubs.
+- Remaining seven types classified by inspecting exact DEX annotation directories: EnclosingClass, EnclosingMethod, InnerClass, MemberClasses, Signature, SourceDebugExtension, Throws. All seven found with system annotation visibility 2; none appear in ordinary class/member declaration signatures. 90 unique annotation items in total.
+- Scope: declaration and annotation metadata audit only, not exhaustive instruction-level verification or runtime invocation proof. No unresolved ordinary platform declaration types among these seven.
+- Static declaration phase closed for unchanged hashes. Do not rerun these checks without a candidate or SDK change. Production host lifecycle, consent/revocation, existing V52 regression, performance, signing, and OTA gates remain open. No production modifications or activation.
