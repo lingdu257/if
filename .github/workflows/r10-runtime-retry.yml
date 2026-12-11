@@ -9,7 +9,7 @@ permissions:
 jobs:
   runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 16
     steps:
       - name: Verify archived permissionless diagnostic
         env:
@@ -33,6 +33,17 @@ jobs:
           test -c /dev/kvm
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           sudo chmod 600 /dev/kvm
+          # Do not assume a hosted runner has the emulator executable installed.
+          command -v sdkmanager
+          command -v avdmanager
+          if [[ ! -x "$sdk/emulator/emulator" || ! -x "$sdk/platform-tools/adb" ]]; then
+            timeout 300 sdkmanager --install 'emulator' 'platform-tools' > "$RUNNER_TEMP/emulator-sdk.log" 2>&1 || { tail -80 "$RUNNER_TEMP/emulator-sdk.log"; exit 7; }
+          fi
+          test -x "$sdk/emulator/emulator"
+          test -x "$sdk/platform-tools/adb"
+          hash -r
+          command -v emulator
+          command -v adb
           emulator -version
           emulator -accel-check
           image='system-images;android-34;google_apis;x86_64'
