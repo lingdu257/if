@@ -36,6 +36,7 @@ jobs:
           cat > stable-ids.txt <<'EOF'
           top.jianpushibie.hymnstudio.resourcetest:drawable/emergency_orb = 0x7f08056a
           top.jianpushibie.hymnstudio.resourcetest:drawable/ic_stop_notification = 0x7f08056b
+          top.jianpushibie.hymnstudio.resourcetest:drawable/$emergency_orb__0 = 0x7f08056c
           EOF
           "$aapt" compile --dir android_local/orb/src/main/res -o resources.zip
           "$aapt" link -I "$platform" --manifest manifest.xml --stable-ids stable-ids.txt --emit-ids emitted-ids.txt --java generated -o resources-only.apk resources.zip
@@ -45,8 +46,10 @@ jobs:
           p=pathlib.Path('dump.txt').read_text()
           rows=re.findall(r'resource\s+(0x[0-9a-fA-F]+)\s+(?:[^\s:]+:)?drawable/([^\s]+)',p)
           found={n:int(i,16) for i,n in rows}
-          assert found == {'emergency_orb':0x7f08056a,'ic_stop_notification':0x7f08056b},found
+          assert found == {'emergency_orb':0x7f08056a,'ic_stop_notification':0x7f08056b,'$emergency_orb__0':0x7f08056c},found
           print('R11_ISOLATED_STABLE_RESOURCE_LINK_OK',found)
           PY
           cat emitted-ids.txt
+          "$aapt" dump xmltree resources-only.apk --file res/drawable-v21/emergency_orb.xml | tee vector.txt
+          grep -iF '0x7f08056c' vector.txt
           echo 'No production host uploaded or modified; no DEX compiled; no release.'
