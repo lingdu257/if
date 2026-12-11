@@ -1,4 +1,4 @@
-name: R5 isolated native preview build
+name: R7 isolated native preview build and draft archive
 on:
   push:
     paths:
@@ -6,7 +6,7 @@ on:
       - 'task20-r4-local-preview.zip'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   native-preview:
     runs-on: ubuntu-24.04
@@ -78,7 +78,7 @@ jobs:
           git checkout --detach FETCH_HEAD
           if [[ ! -f task20-r4-local-preview.zip ]]; then
             echo R5_PROJECT_SOURCE_NOT_UPLOADED
-            exit 0
+            exit 1
           fi
           printf '%s  %s\n' 1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5 task20-r4-local-preview.zip | sha256sum -c -
           mkdir "$RUNNER_TEMP/r5-source"
@@ -104,3 +104,21 @@ jobs:
           cat orb.badging.txt capture.badging.txt
           echo R5_EXACT_LOCAL_PREVIEWS_COMPILED
           echo 'No production app, signing key, deployment or artifact-storage action is included.'
+      - name: Save only verified offline unsigned previews as an unpublished draft
+        if: ${{ github.repository == 'lingdu257/if' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r5-output"
+          sha256sum -c APK_SHA256SUMS.txt
+          for f in orb.UNSIGNED.apk capture.UNSIGNED.apk; do
+            test -s "$f"
+            test "$(stat -c%s "$f")" -lt 5000000
+          done
+          tag="task20-r7-local-only-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf 'commit=%s\nrun=%s\nsource_sha256=1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD_ID.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Task20 R7 local-only unsigned build archive" --notes "UNPUBLISHED internal build evidence only. Separate offline demo APKs, not the product, not signed, no OTA, no remote control." orb.UNSIGNED.apk capture.UNSIGNED.apk APK_SHA256SUMS.txt orb.badging.txt capture.badging.txt BUILD_ID.txt
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName,url,assets --jq '{isDraft,tagName,url,assets:[.assets[]|{name,size}]}'
+          echo R7_DRAFT_ARCHIVE_CREATED
