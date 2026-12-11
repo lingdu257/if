@@ -1,0 +1,280 @@
+name: R14 read-only host ABI diagnostic
+on:
+  push:
+    paths:
+      - '.github/workflows/r14-host-abi-diagnostic.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - name: Retrieve exact archived R13 candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/lingdu257/if/releases/477864555 --jq '.draft' | grep -Fx true
+          mkdir -p "$RUNNER_TEMP/r14"/{assets,src,classes,dex}
+          cd "$RUNNER_TEMP/r14"
+          gh api -H 'Accept: application/octet-stream' repos/lingdu257/if/releases/assets/864415323 > assets/candidate.dex
+          gh api -H 'Accept: application/octet-stream' repos/lingdu257/if/releases/assets/864415332 > diagnostic.apk
+          printf '%s  %s\n' 3363f1bd4d631033b24c07ed3e84bf4d1197d16f73ff21fdf83b333251c3de39 assets/candidate.dex b94a07515f154c2ee54d3330137827733f14ef8b147da8ae83c2f53038acba95 diagnostic.apk | sha256sum -c -
+          python3 - <<'PY'
+          import struct,zipfile,pathlib,json
+          data=pathlib.Path("assets/candidate.dex").read_bytes()
+          def classes(d):
+              u=lambda o:struct.unpack_from("<I",d,o)[0]
+              def string(i):
+                  p=u(u(60)+i*4)
+                  while d[p]&128:p+=1
+                  p+=1
+                  return d[p:d.index(b"\0",p)].decode("utf-8","replace")
+              return [string(u(u(68)+4*u(u(100)+32*i))) for i in range(u(96))]
+          defs=classes(data)
+          assert len(defs)==len(set(defs))==79
+          assert all(n.startswith(tuple("Ltop/jianpushibie/hymnstudio/"+p+"/" for p in ("capture","orb","safety","hostpreview"))) for n in defs)
+          with zipfile.ZipFile("diagnostic.apk") as z:
+              assert z.read("classes2.dex")==data
+              dep=z.read("classes.dex")
+          assert not set(defs)&set(classes(dep))
+          with zipfile.ZipFile("fixture-deps.jar","w") as z:
+              z.writestr("classes.dex",dep)
+          names=[n[1:-1].replace("/",".") for n in defs]
+          pathlib.Path("src/CandidateNames.java").write_text("package top.jianpushibie.hymnstudio.abicheck; public final class CandidateNames { public static final String[] NAMES={"+",".join(json.dumps(n) for n in names)+"}; }")
+          print("R14_EXACT_ARCHIVED_CANDIDATE_OK",len(defs))
+          PY
+      - name: Build independent permissionless verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r14"
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          platform="$ANDROID_HOME/platforms/android-34/android.jar"
+          cat > src/Probe.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.abicheck;
+          import android.content.Context;
+          import dalvik.system.DexClassLoader;
+          import java.io.*;
+          import java.security.MessageDigest;
+          import java.util.Locale;
+          import java.util.zip.*;
+          public final class Probe {
+              static final String BASE="d943b36b01f7ae7809c04aca70459541b50fcdd4af292f1cae4369d2c1fb06f5";
+              static final String MERGED="b418d81bd943e029140801ae982363124a5a5853b80289cfb804d96a16bdbb48";
+              static final String CANDIDATE="3363f1bd4d631033b24c07ed3e84bf4d1197d16f73ff21fdf83b333251c3de39";
+              static void require(boolean ok,String msg)throws IOException{if(!ok)throw new IOException(msg);}
+              static String sha(File f)throws Exception{
+                  MessageDigest d=MessageDigest.getInstance("SHA-256");
+                  try(InputStream in=new FileInputStream(f)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)d.update(b,0,n);}
+                  StringBuilder out=new StringBuilder();for(byte b:d.digest())out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();
+              }
+              static void copyReadOnly(InputStream in,File out,long max)throws Exception{
+                  try(FileOutputStream o=new FileOutputStream(out)){
+                      require(out.setReadOnly(),"cannot lock test file");
+                      byte[] b=new byte[65536];int n;long size=0;
+                      while((n=in.read(b))!=-1){size+=n;require(size<=max,"file size limit");o.write(b,0,n);}
+                  }
+              }
+              static void unpack(InputStream input,File dir)throws Exception{
+                  java.util.HashSet<String> seen=new java.util.HashSet<>();
+                  try(ZipInputStream z=new ZipInputStream(input)){
+                      ZipEntry e;
+                      while((e=z.getNextEntry())!=null){
+                          String n=e.getName();
+                          require(!e.isDirectory()&&("baseline.apk".equals(n)||"merged.apk".equals(n))&&seen.add(n),"unexpected ZIP entry");
+                          File dest=new File(dir,n);
+                          copyReadOnly(z,dest,80000000L);
+                          require(("baseline.apk".equals(n)?BASE:MERGED).equals(sha(dest)),"host SHA mismatch");
+                          z.closeEntry();
+                      }
+                  }
+                  require(seen.size()==2,"missing host input");
+              }
+              static String inspect(Context c,File deps,File dir,boolean exact)throws Exception{
+                  if(exact)require(MERGED.equals(sha(deps)),"wrong merged host");
+                  require(!deps.canWrite(),"dependency file must be read-only");
+                  File candidate=new File(dir,"candidate.dex");
+                  try(InputStream in=c.getAssets().open("candidate.dex")){copyReadOnly(in,candidate,100000L);}
+                  require(CANDIDATE.equals(sha(candidate)),"candidate SHA mismatch");
+                  // No candidate initialization, invocation or component activation.
+                  ClassLoader loader=new DexClassLoader(deps.getAbsolutePath()+File.pathSeparator+candidate.getAbsolutePath(),dir.getAbsolutePath(),null,c.getClassLoader().getParent());
+                  int count=0;
+                  for(String n:CandidateNames.NAMES){
+                      Class<?> k=Class.forName(n,false,loader);
+                      require(k.getClassLoader()==loader&&k.getName().equals(n),"candidate source mismatch: "+n);
+                      count++;
+                  }
+                  String[] kotlin={"kotlin.Metadata","kotlin.Unit","kotlin.enums.EnumEntries","kotlin.enums.EnumEntriesKt","kotlin.jvm.functions.Function0","kotlin.jvm.internal.DefaultConstructorMarker","kotlin.jvm.internal.Intrinsics","kotlin.jvm.internal.Lambda","kotlin.math.MathKt","kotlin.ranges.RangesKt"};
+                  for(String n:kotlin){Class<?> k=Class.forName(n,false,loader);require(k.getClassLoader()==loader,"dependency source mismatch: "+n);}
+                  require(count==79,"class count mismatch");
+                  return (exact?"R14_EXACT_HOST_LINK_OK":"R14_FIXTURE_LINK_OK")+" classes=79/79; types=10/10; no_init=true; API="+android.os.Build.VERSION.SDK_INT;
+              }
+              static void cleanup(File dir){File[] a=dir.listFiles();if(a!=null)for(File f:a)f.delete();dir.delete();}
+          }
+          JAVA
+          cat > src/Main.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.abicheck;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.io.*;
+          public final class Main extends Activity {
+              private TextView status;private Button select;
+              @Override public void onCreate(Bundle b){
+                  super.onCreate(b);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(32,32,32,32);
+                  status=new TextView(this);status.setText("R14 离线类加载检测\n选择此前 R12 验收 ZIP。不安装宿主、不初始化候选类、不联网。");status.setTextIsSelectable(true);
+                  select=new Button(this);select.setText("选择 R12 验收 ZIP");l.addView(status);l.addView(select);setContentView(l);
+                  select.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);});
+              }
+              @Override protected void onActivityResult(int r,int code,Intent data){
+                  super.onActivityResult(r,code,data);if(r!=1||code!=RESULT_OK||data==null||data.getData()==null)return;
+                  select.setEnabled(false);status.setText("核验文件与类加载…");
+                  new Thread(()->{
+                      File dir=new File(getCacheDir(),"r14-"+java.util.UUID.randomUUID());String result;
+                      try{
+                          Probe.require(dir.mkdir(),"cannot create test dir");
+                          try(InputStream i=getContentResolver().openInputStream(data.getData())){Probe.require(i!=null,"cannot open ZIP");Probe.unpack(i,dir);}
+                          result=Probe.inspect(this,new File(dir,"merged.apk"),dir,true);
+                      }catch(Exception|LinkageError e){result="未通过："+e.toString();}
+                      finally{Probe.cleanup(dir);}
+                      final String output=result;runOnUiThread(()->{status.setText(output);select.setEnabled(true);});
+                  },"r14-offline-check").start();
+              }
+          }
+          JAVA
+          cat > src/Test.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.abicheck;
+          import android.app.Instrumentation;
+          import android.os.Bundle;
+          import java.io.*;
+          public final class Test extends Instrumentation{
+              @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+              @Override public void onStart(){
+                  Bundle b=new Bundle();File dir=new File(getTargetContext().getCacheDir(),"r14-test");
+                  try{
+                      Probe.require(dir.mkdir(),"test dir");
+                      File dep=new File(dir,"deps.jar");
+                      try(InputStream in=new FileInputStream(new File(getTargetContext().getFilesDir(),"fixture-deps.jar"))){Probe.copyReadOnly(in,dep,5000000L);}
+                      String s=Probe.inspect(getTargetContext(),dep,dir,false);
+                      Probe.cleanup(dir);b.putString("result",s);finish(0,b);
+                  }catch(Throwable t){Probe.cleanup(dir);b.putString("error",android.util.Log.getStackTraceString(t));finish(1,b);}
+              }
+          }
+          JAVA
+          cat > manifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.abicheck"><uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/><application android:label="Hymn Studio R14 类加载检测" android:debuggable="true" android:allowBackup="false"><activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity><instrumentation android:name=".Test" android:targetPackage="top.jianpushibie.hymnstudio.abicheck"/></manifest>
+          XML
+          "$bt/aapt2" link -I "$platform" --manifest manifest.xml -A assets -o probe.unsigned.apk
+          javac -encoding UTF-8 --release 8 -classpath "$platform" -d classes src/*.java
+          "$bt/d8" --min-api 34 --lib "$platform" --output dex $(find classes -name '*.class')
+          zip -j probe.unsigned.apk dex/classes.dex
+          "$bt/zipalign" -f 4 probe.unsigned.apk probe.aligned.apk
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 30 -dname CN=R14TestOnly -noprompt
+          "$bt/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out R14_ABI_CHECK_TESTONLY.apk probe.aligned.apk
+          "$bt/apksigner" verify R14_ABI_CHECK_TESTONLY.apk
+          "$bt/aapt2" dump permissions R14_ABI_CHECK_TESTONLY.apk | tee permissions.txt
+          if grep -F 'uses-permission' permissions.txt; then exit 1; fi
+          "$bt/aapt2" dump xmltree R14_ABI_CHECK_TESTONLY.apk --file AndroidManifest.xml > manifest.txt
+          if grep -Eq 'E: (service|receiver|provider)( |$)' manifest.txt; then exit 1; fi
+          sha256sum R14_ABI_CHECK_TESTONLY.apk
+          echo R14_TEST_ONLY_BUILD_OK
+      - name: Verify all 79 class definitions without initialization on Android 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 600 /dev/kvm
+          # Do not assume a hosted runner has the emulator executable installed.
+          command -v sdkmanager
+          command -v avdmanager
+          if [[ ! -x "$sdk/emulator/emulator" || ! -x "$sdk/platform-tools/adb" ]]; then
+            timeout 300 sdkmanager --install 'emulator' 'platform-tools' > "$RUNNER_TEMP/emulator-sdk.log" 2>&1 || { tail -80 "$RUNNER_TEMP/emulator-sdk.log"; exit 7; }
+          fi
+          test -x "$sdk/emulator/emulator"
+          test -x "$sdk/platform-tools/adb"
+          hash -r
+          command -v emulator
+          command -v adb
+          # Install host runtime dependencies even with audio disabled.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libegl1 libdbus-1-3 libfontconfig1 libasound2t64 libtcmalloc-minimal4
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          # The SDK launcher sets its own bundled library search path.
+          # A bare ldd of QEMU falsely marks bundled Qt / emulator libraries missing.
+          sdk_libs="$sdk/emulator/lib64:$sdk/emulator/lib64/qt/lib:$sdk/emulator/lib64/gles_swiftshader:$sdk/emulator/lib64/vulkan"
+          LD_LIBRARY_PATH="$sdk_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu" | tee "$RUNNER_TEMP/qemu-ldd.log"
+          if grep -F 'not found' "$RUNNER_TEMP/qemu-ldd.log"; then
+            echo R10_QEMU_LDD_WARNING_USE_SDK_LAUNCHER
+          fi
+          # Do not export LD_LIBRARY_PATH globally; use the official launcher as the actual preflight.
+          emulator -version
+          emulator -accel-check
+          image='system-images;android-36;google_apis;x86_64'
+          if [[ ! -f "$sdk/system-images/android-36/google_apis/x86_64/system.img" ]]; then
+            timeout 300 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
+          fi
+          # Use the same explicit AVD directory for avdmanager and emulator.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/r10-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name r10retry --package "$image" --path "$ANDROID_AVD_HOME/r10retry.avd"
+          find "$ANDROID_USER_HOME" -maxdepth 3 -type f -print
+          test -s "$ANDROID_AVD_HOME/r10retry.avd/config.ini"
+          # Some SDK versions place the index in a different user directory.
+          # Recreate only the index for this isolated test AVD if necessary.
+          if [[ ! -s "$ANDROID_AVD_HOME/r10retry.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/r10retry.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/r10retry.avd" > "$ANDROID_AVD_HOME/r10retry.ini"
+          fi
+          cat "$ANDROID_AVD_HOME/r10retry.ini"
+          emulator -list-avds | tee "$RUNNER_TEMP/avds.log"
+          grep -Fx r10retry "$RUNNER_TEMP/avds.log"
+          adb start-server
+          log="$RUNNER_TEMP/emulator.log"
+          emulator -avd r10retry -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            rc=$?
+            echo "R10_RUNTIME_RETRY_EXIT=$rc"
+            adb devices -l || true
+            tail -100 "$log" || true
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            kill "$pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo R10_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
+            if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] || { echo R10_ADB_NOT_READY; exit 5; }
+          for i in $(seq 1 90); do
+            [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { echo R10_ANDROID_BOOT_TIMEOUT; exit 6; }
+          adb -s emulator-5554 shell getprop ro.build.version.sdk
+          pkg=top.jianpushibie.hymnstudio.abicheck
+          adb -s emulator-5554 install "$RUNNER_TEMP/r14/R14_ABI_CHECK_TESTONLY.apk"
+          adb -s emulator-5554 shell "run-as $pkg mkdir -p files"
+          adb -s emulator-5554 shell -T "run-as $pkg sh -c 'cat > files/fixture-deps.jar'" < "$RUNNER_TEMP/r14/fixture-deps.jar"
+          timeout 90 adb -s emulator-5554 shell am instrument -w -r "$pkg/$pkg.Test" | tee "$RUNNER_TEMP/r14/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: result=R14_FIXTURE_LINK_OK classes=79/79; types=10/10; no_init=true; API=36' "$RUNNER_TEMP/r14/instrument.log"
+          adb -s emulator-5554 uninstall "$pkg"
+      - name: Retain test-only verifier after actual fixture passes
+        uses: actions/upload-artifact@v4
+        with:
+          name: R14_ABI_CHECK_TESTONLY
+          path: |
+            ${{ runner.temp }}/r14/R14_ABI_CHECK_TESTONLY.apk
+            ${{ runner.temp }}/r14/instrument.log
+          if-no-files-found: error
+          retention-days: 1
