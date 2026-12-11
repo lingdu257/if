@@ -97,7 +97,7 @@ jobs:
               }
               static TreeMap<Integer,String> names(File f,Resources r,String pkg)throws Exception{
                   // Enumerate declared type-spec slots, not arbitrary Android/framework IDs.
-                  byte[] data;try(ZipFile z=new ZipFile(f)){ZipEntry e=z.getEntry("resources.arsc");require(e!=null&&e.getSize()>0&&e.getSize()<=16777216,"resource table size");try(InputStream i=z.getInputStream(e)){data=i.readAllBytes();}}
+                  byte[] data;try(ZipFile z=new ZipFile(f)){ZipEntry e=z.getEntry("resources.arsc");require(e!=null&&e.getSize()>0&&e.getSize()<=16777216,"resource table size");try(InputStream i=z.getInputStream(e)){ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] buf=new byte[65536];int n;while((n=i.read(buf))!=-1){require(o.size()+n<=16777216,"resource table overflow");o.write(buf,0,n);}data=o.toByteArray();}}
                   ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
                   require(b.getShort(0)==2 && b.getInt(4)==data.length,"invalid table");
                   TreeMap<Integer,String> out=new TreeMap<>();
@@ -207,7 +207,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.rescheck"><uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/><application android:label="Hymn Studio R12 资源检测" android:debuggable="true" android:allowBackup="false"><activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application><instrumentation android:name=".Test" android:targetPackage="top.jianpushibie.hymnstudio.rescheck"/></manifest>
           XML
           "$aapt" link -I "$platform" --manifest manifest.xml -o probe.unsigned.apk
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d classes src/*.java
+          javac -encoding UTF-8 --release 8 -classpath "$platform" -d classes src/*.java
           "$sdk/build-tools/34.0.0/d8" --min-api 30 --lib "$platform" --output dex $(find classes -name '*.class')
           zip -j probe.unsigned.apk dex/classes.dex
           "$sdk/build-tools/34.0.0/zipalign" -f 4 probe.unsigned.apk probe.aligned.apk
