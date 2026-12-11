@@ -5,7 +5,7 @@ on:
       - '.github/workflows/r12-archive-verifier.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   resource-probe:
     runs-on: ubuntu-24.04
@@ -167,25 +167,43 @@ jobs:
           import android.widget.*;
           import java.io.*;
           public final class Main extends Activity {
-              private TextView status;private Button select;private File original,merged;private int step;
+              private TextView status;private Button select;
+              static void unpack(InputStream stream,File dir,String shaA,String shaB)throws Exception{
+                  java.util.HashSet<String> seen=new java.util.HashSet<>();
+                  try(java.util.zip.ZipInputStream zip=new java.util.zip.ZipInputStream(stream)){
+                      java.util.zip.ZipEntry e;
+                      while((e=zip.getNextEntry())!=null){
+                          String name=e.getName();
+                          Probe.require(!e.isDirectory() && ("baseline.apk".equals(name)||"merged.apk".equals(name)) && seen.add(name),"invalid ZIP entry");
+                          File dest=new File(dir,name);
+                          try(FileOutputStream o=new FileOutputStream(dest)){byte[] b=new byte[65536];int n;long total=0;while((n=zip.read(b))!=-1){total+=n;Probe.require(total<=80000000L,"APK too large");o.write(b,0,n);}}
+                          Probe.require(("baseline.apk".equals(name)?shaA:shaB).equals(Probe.sha(dest)),"APK SHA-256 mismatch: "+name);
+                          zip.closeEntry();
+                      }
+                  }
+                  Probe.require(seen.size()==2,"missing APK");
+              }
               @Override public void onCreate(Bundle b){
                   super.onCreate(b);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(32,32,32,32);
-                  status=new TextView(this);status.setText("R12 离线资源检测\n选择原宿主 APK，再选择合并副本。只读取资源，不安装、不执行宿主代码、不联网。");
-                  select=new Button(this);select.setText("选择原宿主 APK");l.addView(status);l.addView(select);setContentView(l);
-                  original=new File(getCacheDir(),"baseline.apk");merged=new File(getCacheDir(),"merged.apk");
-                  select.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,step+1);});
+                  status=new TextView(this);status.setText("R12 离线资源检测\n选择验收 ZIP。只读取资源，不安装、不执行宿主代码、不联网。");
+                  status.setTextIsSelectable(true);
+                  select=new Button(this);select.setText("选择验收 ZIP");l.addView(status);l.addView(select);setContentView(l);
+                  select.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);});
               }
               @Override protected void onActivityResult(int r,int code,Intent data){
-                  super.onActivityResult(r,code,data);if(code!=RESULT_OK||data==null||data.getData()==null||r!=step+1)return;
+                  super.onActivityResult(r,code,data);if(code!=RESULT_OK||data==null||data.getData()==null||r!=1)return;
                   select.setEnabled(false);status.setText("正在读取和核验…");
-                  new Thread(()->{try{
-                      File f=r==1?original:merged;
-                      try(InputStream i=getContentResolver().openInputStream(data.getData());FileOutputStream o=new FileOutputStream(f)){byte[] b=new byte[65536];int n;long total=0;while((n=i.read(b))!=-1){total+=n;Probe.require(total<=80000000,"文件过大");o.write(b,0,n);}}
-                      Probe.require((r==1?Probe.ORIGINAL:Probe.MERGED).equals(Probe.sha(f)),"文件 SHA-256 不匹配");
-                      if(r==1){runOnUiThread(()->{step=1;status.setText("原宿主哈希通过，请选择合并副本。");select.setText("选择合并副本 APK");select.setEnabled(true);});}
-                      else{String result=Probe.host(this,original,merged);runOnUiThread(()->{status.setText(result);select.setEnabled(false);});}
-                  }catch(Exception e){runOnUiThread(()->{status.setText("未通过："+e.toString());select.setEnabled(true);});}
-                  finally{if(r==2)merged.delete();}
+                  new Thread(()->{
+                      File dir=new File(getCacheDir(),"r12-"+java.util.UUID.randomUUID());
+                      String result;
+                      try{
+                          Probe.require(dir.mkdir(),"cannot create temp directory");
+                          try(InputStream i=getContentResolver().openInputStream(data.getData())){Probe.require(i!=null,"cannot open ZIP");unpack(i,dir,Probe.ORIGINAL,Probe.MERGED);}
+                          result=Probe.host(this,new File(dir,"baseline.apk"),new File(dir,"merged.apk"));
+                      }catch(Exception e){result="未通过："+e.toString();}
+                      finally{new File(dir,"baseline.apk").delete();new File(dir,"merged.apk").delete();dir.delete();}
+                      final String output=result;
+                      runOnUiThread(()->{status.setText(output);select.setEnabled(true);});
                   },"r12-local-probe").start();
               }
           }
@@ -198,7 +216,27 @@ jobs:
           public final class Test extends Instrumentation {
               @Override public void onCreate(Bundle args){super.onCreate(args);start();}
               @Override public void onStart(){Bundle b=new Bundle();try{
-                  String s=Probe.fixture(getTargetContext(),new File(getTargetContext().getFilesDir(),"fixture.apk"));
+                  File fixture=new File(getTargetContext().getFilesDir(),"fixture.apk");
+                  File temp=new File(getTargetContext().getCacheDir(),"ziptest");
+                  Probe.require(temp.mkdir(),"test dir");
+                  java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();
+                  try(java.util.zip.ZipOutputStream z=new java.util.zip.ZipOutputStream(buf)){
+                      for(String name:new String[]{"baseline.apk","merged.apk"}){
+                          z.putNextEntry(new java.util.zip.ZipEntry(name));
+                          try(java.io.FileInputStream in=new java.io.FileInputStream(fixture)){byte[] bytes=new byte[8192];int n;while((n=in.read(bytes))!=-1)z.write(bytes,0,n);}
+                          z.closeEntry();
+                      }
+                  }
+                  String hash=Probe.sha(fixture);
+                  try{
+                      Main.unpack(new java.io.ByteArrayInputStream(buf.toByteArray()),temp,hash,hash);
+                      Probe.require(hash.equals(Probe.sha(new File(temp,"merged.apk"))),"ZIP import mismatch");
+                      boolean rejected=false;
+                      try{Main.unpack(new java.io.ByteArrayInputStream(buf.toByteArray()),temp,"wrong",hash);}catch(java.io.IOException expected){rejected=true;}
+                      Probe.require(rejected,"bad SHA accepted");
+                  }finally{new File(temp,"baseline.apk").delete();new File(temp,"merged.apk").delete();temp.delete();}
+                  b.putString("zip_import","PASS_VALID_AND_REJECT_BAD_SHA");
+                  String s=Probe.fixture(getTargetContext(),fixture);
                   b.putString("result",s);finish(0,b);
               }catch(Throwable e){b.putString("error",android.util.Log.getStackTraceString(e));finish(1,b);}}
           }
@@ -254,9 +292,9 @@ jobs:
           # Do not export LD_LIBRARY_PATH globally; use the official launcher as the actual preflight.
           emulator -version
           emulator -accel-check
-          image='system-images;android-34;google_apis;x86_64'
-          if [[ ! -f "$sdk/system-images/android-34/google_apis/x86_64/system.img" ]]; then
-            timeout 180 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
+          image='system-images;android-36;google_apis;x86_64'
+          if [[ ! -f "$sdk/system-images/android-36/google_apis/x86_64/system.img" ]]; then
+            timeout 300 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
           fi
           # Use the same explicit AVD directory for avdmanager and emulator.
           export ANDROID_USER_HOME="$RUNNER_TEMP/r10-android-user"
@@ -268,7 +306,7 @@ jobs:
           # Some SDK versions place the index in a different user directory.
           # Recreate only the index for this isolated test AVD if necessary.
           if [[ ! -s "$ANDROID_AVD_HOME/r10retry.ini" ]]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/r10retry.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME/r10retry.avd" > "$ANDROID_AVD_HOME/r10retry.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/r10retry.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/r10retry.avd" > "$ANDROID_AVD_HOME/r10retry.ini"
           fi
           cat "$ANDROID_AVD_HOME/r10retry.ini"
           emulator -list-avds | tee "$RUNNER_TEMP/avds.log"
@@ -303,6 +341,20 @@ jobs:
           adb -s emulator-5554 shell "run-as $pkg mkdir -p files"
           adb -s emulator-5554 shell -T "run-as $pkg sh -c 'cat > files/fixture.apk'" < "$RUNNER_TEMP/r12-build/fixture.apk"
           timeout 60 adb -s emulator-5554 shell am instrument -w -r "$pkg/$pkg.Test" | tee "$RUNNER_TEMP/r12-instrument.log"
-          grep -F 'INSTRUMENTATION_RESULT: result=R12_FIXTURE_RESOURCE_OK new=3; rendered=2; API=34' "$RUNNER_TEMP/r12-instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: result=R12_FIXTURE_RESOURCE_OK new=3; rendered=2; API=36' "$RUNNER_TEMP/r12-instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: zip_import=PASS_VALID_AND_REJECT_BAD_SHA' "$RUNNER_TEMP/r12-instrument.log"
           adb -s emulator-5554 uninstall "$pkg"
           echo R12_FIXTURE_RUNTIME_PASS_NOT_EXACT_HOST
+
+      - name: Archive tested standalone verifier in an unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r12-build"
+          cp probe.apk R12_RESOURCE_CHECK_TESTONLY.apk
+          sha256sum R12_RESOURCE_CHECK_TESTONLY.apk > R12_SHA256SUMS.txt
+          tag="r12-resource-check-test-${GITHUB_RUN_ID}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --title "R12 read-only resource verifier TEST ONLY" --notes "Independent permissionless verifier, tested with public fixture on API 36. Not original host runtime acceptance or production APK." R12_RESOURCE_CHECK_TESTONLY.apk R12_SHA256SUMS.txt
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name==\"$tag\") | {id,draft,html_url,assets:[.assets[]|{id,name,size,digest}]}"
