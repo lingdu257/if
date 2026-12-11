@@ -85,6 +85,18 @@ jobs:
           unzip -q task20-r4-local-preview.zip -d "$RUNNER_TEMP/r5-source"
           cd "$RUNNER_TEMP/r5-source"
           sha256sum -c SHA256SUMS.txt
+          # Android's Java 8 lambda compiler stubs must precede the platform stubs.
+          lambda="$ANDROID_HOME/build-tools/34.0.0/core-lambda-stubs.jar"
+          test -s "$lambda"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("tools/build_sdk_direct.sh")
+          old='-bootclasspath "$platform" -classpath "$tmp/safety.jar"'
+          new='-bootclasspath "$bt/core-lambda-stubs.jar:$platform" -classpath "$tmp/safety.jar"'
+          s=p.read_text()
+          assert s.count(old)==1, "unexpected input build script"
+          p.write_text(s.replace(old,new))
+          PY
           bash tools/build_sdk_direct.sh "$RUNNER_TEMP/r5-output"
           cd "$RUNNER_TEMP/r5-output"
           sha256sum -c APK_SHA256SUMS.txt
