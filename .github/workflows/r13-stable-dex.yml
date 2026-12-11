@@ -280,7 +280,20 @@ jobs:
           cd "$out"
           sha256sum candidate.dex diagnostic.TESTONLY.apk resource_mapping.json > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          "$bt/aapt2" dump xmltree "$out/diagnostic.TESTONLY.apk" --file res/drawable-v21/emergency_orb.xml | grep -iF '0x7f08056c'
+          # AAPT2 may omit redundant version-qualified paths at minSdk 34.
+          python3 - "$out/diagnostic.TESTONLY.apk" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              paths=[n for n in z.namelist() if n.startswith("res/drawable") and n.endswith("/emergency_orb.xml")]
+              assert paths, "missing orb XML"
+              open("orb-paths.txt","w").write("\n".join(paths)+"\n")
+          PY
+          found=0
+          while IFS= read -r p; do
+            "$bt/aapt2" dump xmltree "$out/diagnostic.TESTONLY.apk" --file "$p" > orb-xml.txt
+            if grep -iF '0x7f08056c' orb-xml.txt; then found=1; fi
+          done < orb-paths.txt
+          test "$found" -eq 1
           echo R13_BUILD_COMPLETE
       - name: Run permissionless stable-ID diagnostic on Android 16
         shell: bash
