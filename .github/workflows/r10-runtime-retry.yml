@@ -5,20 +5,23 @@ on:
       - '.github/workflows/r10-runtime-retry.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 12
     steps:
       - name: Verify archived permissionless diagnostic
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = lingdu257/if
+          # Draft assets require repository write authorization; this step only reads.
+          gh api repos/lingdu257/if/releases/477693526 --jq '.draft' | grep -Fx true
           gh api -H 'Accept: application/octet-stream' repos/lingdu257/if/releases/assets/863779394 > "$RUNNER_TEMP/r10.apk"
+          test "$(stat -c %s "$RUNNER_TEMP/r10.apk")" -eq 2097900
           printf '%s  %s\n' ae35ef6714782a40e56dd9cddee892b76a30703642dfcbe50611befeeb17a81c "$RUNNER_TEMP/r10.apk" | sha256sum -c -
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$RUNNER_TEMP/r10.apk"
       - name: Inspect emulator startup and run local class resource probe
@@ -28,19 +31,19 @@ jobs:
           sdk="${ANDROID_HOME:?}"
           export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
           test -c /dev/kvm
-          sudo chmod 666 /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 600 /dev/kvm
           emulator -version
           emulator -accel-check
           image='system-images;android-34;google_apis;x86_64'
           if [[ ! -f "$sdk/system-images/android-34/google_apis/x86_64/system.img" ]]; then
             timeout 180 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
           fi
-          echo no | avdmanager create avd --force --name r10retry --package "$image"
+          printf 'no\n' | avdmanager create avd --force --name r10retry --package "$image"
           emulator -list-avds
-          export QT_QPA_PLATFORM=offscreen
           adb start-server
           log="$RUNNER_TEMP/emulator.log"
-          emulator -avd r10retry -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -port 5554 -verbose > "$log" 2>&1 &
+          emulator -avd r10retry -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
           pid=$!
           cleanup() {
             rc=$?
@@ -51,13 +54,13 @@ jobs:
             kill "$pid" 2>/dev/null || true
           }
           trap cleanup EXIT
-          for i in $(seq 1 75); do
+          for i in $(seq 1 120); do
             if ! kill -0 "$pid" 2>/dev/null; then echo R10_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
             if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
             sleep 2
           done
           [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] || { echo R10_ADB_NOT_READY; exit 5; }
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
             sleep 2
           done
