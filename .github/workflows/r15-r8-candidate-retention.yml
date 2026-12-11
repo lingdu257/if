@@ -1,0 +1,331 @@
+name: R15 R8 exact candidate retention
+on:
+  push:
+    paths:
+      - '.github/workflows/r15-r8-candidate-retention.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  host-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Build single offline diagnostic host from exact archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          bt="$sdk/build-tools/34.0.0"
+          platform="$sdk/platforms/android-34/android.jar"
+          lambda="$bt/core-lambda-stubs.jar"
+          test -s "$platform"; test -s "$lambda"
+          grep -Fx 'AndroidVersion.ApiLevel=34' "$sdk/platforms/android-34/source.properties"
+          grep -Fx 'Pkg.Revision=34.0.0' "$bt/source.properties"
+          mkdir -p "$RUNNER_TEMP/r8-tool" "$RUNNER_TEMP/r8-input" "$RUNNER_TEMP/r8-output"
+          cd "$RUNNER_TEMP/r8-tool"
+          curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 240 --retry 1 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.25/kotlin-compiler-1.9.25.zip
+          printf '%s  %s\n' 6ab72d6144e71cbbc380b770c2ad380972548c63ab6ed4c79f11c88f2967332e compiler.zip | sha256sum -c -
+          unzip -q compiler.zip
+          khome="$PWD/kotlinc"
+          "$khome/bin/kotlinc" -version 2>&1 | tee kotlin-version.log
+          grep -E 'kotlinc-jvm 1\.9\.25([[:space:]]|$)' kotlin-version.log
+          cd "$RUNNER_TEMP/r8-input"
+          git init
+          git -c protocol.file.allow=never fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          printf '%s  %s\n' 1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5 task20-r4-local-preview.zip | sha256sum -c -
+          mkdir source
+          unzip -q task20-r4-local-preview.zip -d source
+          cd source
+          sha256sum -c SHA256SUMS.txt
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root=Path("android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb")
+          def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          p=root/"OrbModel.kt"
+          assert digest(p)=="8fcb2e2df96106131d64283857e5d2413b857e0c9ae9f8ad81a35e715bb58c73"
+          s=p.read_text()
+          start=s.index("    var cleanupFailed=false; private set")
+          end=s.index("\n}\n/** Movement threshold",start)
+          s=s[:start]+'''    var cleanupFailed=false; private set
+              private var inOperation=false
+              private var cleanupStarted=false
+              var cleanupComplete=false; private set
+              private fun ui(){check(Thread.currentThread()===owner){"UI thread required"}}
+              // A reentrant stop closes the fence immediately. Surface cleanup waits until
+              // the in-flight local callback returns, so a late attachment cannot escape it.
+              private fun operation(action:()->Boolean):Boolean {
+                  if(inOperation)return false
+                  inOperation=true
+                  return try {action()} finally {inOperation=false;if(state==State.STOPPED)cleanup()}
+              }
+              fun show(bounds:Bounds):Boolean {
+                  ui(); if(state!=State.NEW||inOperation)return false
+                  if(fence.stopped() || !geometry.fits(bounds)){stop();return false}
+                  return operation {
+                      try {
+                          val p=geometry.initial(bounds)
+                          if(!surface.attach(p)||fence.stopped()||!surface.publishBackup()||fence.stopped()||!surface.locallyHealthy()||fence.stopped()){stop();false}
+                          else {position=p;state=State.VISIBLE;true}
+                      }catch(e:Exception){stop();false}
+                  }
+              }
+              fun moveTo(p:Point,b:Bounds):Boolean {
+                  ui(); if(state!=State.VISIBLE||inOperation)return false
+                  if(fence.stopped()||!geometry.fits(b)){stop();return false}
+                  return operation {
+                      try {val next=geometry.clamp(p,b);if(!surface.move(next)||fence.stopped()){stop();false}else{position=next;true}}catch(e:Exception){stop();false}
+                  }
+              }
+              fun reflow(b:Bounds)=moveTo(position?:Point(b.left,b.top),b)
+              fun checkHealth():Boolean {
+                  ui();if(state!=State.VISIBLE||inOperation)return false
+                  return operation {
+                      try {if(fence.stopped()||!surface.locallyHealthy()||fence.stopped()){stop();false}else true}catch(e:Exception){stop();false}
+                  }
+              }
+              /** First action is the irreversible local fence. No server or confirmation. */
+              fun stop() {
+                  fence.stop();ui()
+                  state=State.STOPPED;position=null
+                  if(!inOperation)cleanup()
+              }
+              private fun cleanup(){
+                  if(cleanupStarted)return
+                  cleanupStarted=true
+                  try {surface.removeOrb()}catch(e:Exception){cleanupFailed=true}
+                  try {surface.removeBackup()}catch(e:Exception){cleanupFailed=true}
+                  cleanupComplete=true
+              }'''+s[end:]
+          p.write_text(s)
+          assert digest(p)=="9be9be9bbb79964cf8705d3a147b24b012d88c0279ac3c3313e049e39eb55ab2",digest(p)
+          p=root/"AndroidEmergencyOrb.kt"
+          assert digest(p)=="c0acc00bf05c015d38f6fc6997d8c3dc05d9a3a43445234ca5dfb4830a243772"
+          s=p.read_text()
+          def replace(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          replace("controller.state==OrbController.State.STOPPED && !controller.cleanupFailed","controller.state==OrbController.State.STOPPED && controller.cleanupComplete && !controller.cleanupFailed")
+          replace("        controller.stop()\n        if(controller.cleanupFailed)","        controller.stop()\n        // A reentrant stop can return before the in-flight local callback finishes.\n        if(!controller.cleanupComplete)return\n        if(controller.cleanupFailed)")
+          replace("controller.state==OrbController.State.STOPPED&&!posted","controller.state==OrbController.State.STOPPED&&controller.cleanupComplete&&!posted")
+          p.write_text(s)
+          assert digest(p)=="bbff716472ae1cdea5c306c7d1561d91405dbabe13580f3e3f4508869b200da7",digest(p)
+          # R8: keep the local lease held until all stop callbacks finish successfully.
+          replace("    private val ownerToken=Any()","    private val ownerToken=Any()\n    private var leaseHeld=false\n    private var stopCompletion:StopCompletion?=null")
+          replace("&& !restartRequired() && !posted && notificationRemoval==null","&& !restartRequired() && !leaseHeld && !posted && notificationRemoval==null && stopCompletion==null")
+          replace("if(restartRequired()||!processLease.acquire(ownerToken)){stop();return false}\n        return try {","if(restartRequired()||!processLease.acquire(ownerToken)){stop();return false}\n        leaseHeld=true\n        return try {")
+          replace("    private fun releaseLeaseAfterCleanup(){\n        if(!restartRequired()&&controller.state==OrbController.State.STOPPED&&controller.cleanupComplete&&!posted&&notificationRemoval==null)processLease.release(ownerToken)\n    }",'''    private fun releaseLeaseAfterCleanup(){
+              if(restartRequired()||!leaseHeld||controller.state!=OrbController.State.STOPPED||!controller.cleanupComplete||controller.cleanupFailed||posted||notificationRemoval!=null)return
+              // A removed window/notification is not proof that asynchronous cleanup succeeded.
+              if(stopCompletion==null){stopCompletion=StopCompletion(fence,SystemClock.elapsedRealtime());verifyStopCompletion()}
+          }
+          private fun verifyStopCompletion(){
+              val check=stopCompletion?:return
+              if(restartRequired()){check.fail();return}
+              when(check.observe(SystemClock.elapsedRealtime())){
+                  StopCompletion.State.CONFIRMED->{
+                      if(processLease.release(ownerToken)){leaseHeld=false;stopCompletion=null}else processBlocked.set(true)
+                  }
+                  StopCompletion.State.FAILED->processBlocked.set(true)
+                  StopCompletion.State.WAITING->{if(!dispatch.submit{handler.postDelayed({verifyStopCompletion()},100L)}){check.fail();processBlocked.set(true)}}
+              }
+          }'''.replace("\n","\n    "))
+          p.write_text(s)
+          assert digest(p)=="239b875275e45f5f1d39f8659ffb0893abd49cbfe1a52f021d995cff54d2fa90",digest(p)
+          PY
+          cat > android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb/StopCompletion.kt <<'KT'
+          package top.jianpushibie.hymnstudio.orb
+
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop
+
+          /** Nonblocking, bounded local cleanup confirmation; never authorizes a session.
+           * Main-thread confined. Any failure is terminal until process restart. */
+          class StopCompletion(private val fence: LocalEmergencyStop, private val startedAt:Long) {
+              enum class State { WAITING, CONFIRMED, FAILED }
+              var state=State.WAITING; private set
+              private var last=startedAt
+              init { require(startedAt>=0L) }
+              fun fail():State { if(state==State.WAITING)state=State.FAILED;return state }
+              fun observe(now:Long):State {
+                  if(state!=State.WAITING)return state
+                  if(now<last||now-startedAt>=8000L||!fence.stopped())return fail()
+                  last=now
+                  if(LocalEmergencyStop.Resource.values().any{fence.result(it)==LocalEmergencyStop.Result.FAILED})return fail()
+                  try { if(fence.awaitCleanup(0L))state=State.CONFIRMED }
+                  catch(e:InterruptedException){Thread.currentThread().interrupt();return fail()}
+                  return state
+              }
+          }
+          KT
+          printf '%s  %s\n' 7ab2901b851b7f65b45b256241252d48c12a31b11d12c5eacfc37fc8879ea06b android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb/StopCompletion.kt | sha256sum -c -
+          echo R15_R8_EXACT_SOURCE_SHA_OK
+          mkdir -p merged generated classes dex
+          # Create a new manifest; never edit or reuse the production manifest.
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          from pathlib import Path
+          ns="http://schemas.android.com/apk/res/android"
+          E.register_namespace("android",ns)
+          a=lambda key:"{"+ns+"}"+key
+          pkg="top.jianpushibie.hymnstudio.hostpreview"
+          base=Path("android_local")
+          orb=E.parse(base/"orb/src/main/AndroidManifest.xml").getroot()
+          cap=E.parse(base/"capture/src/main/AndroidManifest.xml").getroot()
+          root=E.Element("manifest",{"package":pkg})
+          allowed={"android.permission.SYSTEM_ALERT_WINDOW","android.permission.POST_NOTIFICATIONS","android.permission.FOREGROUND_SERVICE","android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"}
+          p={x.get(a("name")) for m in (orb,cap) for x in m.findall("uses-permission") if x.get(a("name")).startswith("android.permission.")}
+          assert p==allowed
+          for name in sorted(p): E.SubElement(root,"uses-permission",{a("name"):name})
+          local=pkg+".permission.LOCAL_STOP"
+          E.SubElement(root,"permission",{a("name"):local,a("protectionLevel"):"signature"})
+          E.SubElement(root,"uses-permission",{a("name"):local})
+          app=E.SubElement(root,"application",{a("label"):"Hymn 本地联合演练",a("allowBackup"):"false",a("theme"):"@android:style/Theme.Material.Light.NoActionBar"})
+          for mod,m in (("orb",orb),("capture",cap)):
+              for c in m.find("application"):
+                  assert c.tag in ("activity","service")
+                  name=c.get(a("name"))
+                  if name.startswith("."): name="top.jianpushibie.hymnstudio."+mod+name
+                  c.set(a("name"),name)
+                  c.set(a("exported"),"false")
+                  assert c.get(a("process")) is None
+                  for f in list(c):
+                      assert f.tag=="intent-filter"
+                      c.remove(f)
+                  app.append(c)
+          entry=E.SubElement(app,"activity",{a("name"):"top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity",a("exported"):"true"})
+          f=E.SubElement(entry,"intent-filter")
+          E.SubElement(f,"action",{a("name"):"android.intent.action.MAIN"})
+          E.SubElement(f,"category",{a("name"):"android.intent.category.LAUNCHER"})
+          E.ElementTree(root).write("merged/AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
+          assert len(app.findall("activity"))==3 and len(app.findall("service"))==1
+          print("R8_MANIFEST_MERGE_OK")
+          PY
+          cat > merged/HostPreviewActivity.java <<'EOF'
+          package top.jianpushibie.hymnstudio.hostpreview;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          /**
+           * Local-only integration harness. One exercise choice per process.
+           * No network, remote input, audio or actual session grant.
+           * A process restart is required to switch modes.
+           */
+          public final class HostPreviewActivity extends Activity {
+              private static final AtomicBoolean occupied = new AtomicBoolean(false);
+              private TextView status;
+              @Override public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout panel=new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(24,32,24,24);
+                  status=new TextView(this);
+                  status.setText("本地联合演练：每次进程只允许选择一种演练。无联网、无远控。切换请退出并停止应用进程。");
+                  panel.addView(status);
+                  Button orb=new Button(this); orb.setText("安全球本地演练");
+                  orb.setOnClickListener(v->open("top.jianpushibie.hymnstudio.orb.DemoActivity")); panel.addView(orb);
+                  Button capture=new Button(this); capture.setText("屏幕本地编码演练");
+                  capture.setOnClickListener(v->open("top.jianpushibie.hymnstudio.capture.CaptureDemoActivity")); panel.addView(capture);
+                  Button diagnostic=new Button(this); diagnostic.setText("共享停止核心（无媒体）");
+                  diagnostic.setOnClickListener(v->diagnose()); panel.addView(diagnostic);
+                  setContentView(panel);
+              }
+              private boolean reserve() {
+                  if(occupied.compareAndSet(false,true))return true;
+                  status.setText("本进程已选择演练，禁止切换或重叠启动。");return false;
+              }
+              private void open(String className) {
+                  if(!reserve())return;
+                  try {startActivity(new Intent().setClassName(getPackageName(),className));}
+                  catch(RuntimeException e){status.setText("启动失败，保留锁定；请停止应用进程。");}
+              }
+              private void diagnose() {
+                  if(!reserve())return;
+                  LocalEmergencyStop fence=null;
+                  try {
+                      fence=new LocalEmergencyStop(()->{},()->{},()->{});
+                      LocalEmergencyStop a=fence,b=fence;
+                      LocalEmergencyStop.Marker m=a.registerMarker(),n=b.registerMarker();
+                      boolean before=a==b&&m!=null&&n!=null&&a.pendingCount()==2;
+                      a.stop();
+                      boolean pass=before&&b.stopped()&&b.pendingCount()==0&&!b.claimMarker(n)&&b.registerMarker()==null;
+                      status.setText(pass?"同一停止核心的两个本地标记客户端已锁定；不涉及真实媒体。":"共享核心诊断失败，已锁定。");
+                  }catch(RuntimeException e){status.setText("诊断失败，已锁定。");}
+                  finally{if(fence!=null)fence.close();}
+              }
+          }
+          EOF
+          "$bt/aapt2" compile --dir android_local/orb/src/main/res -o merged/res.zip
+          cat > merged/stable-ids.txt <<'EOF'
+          top.jianpushibie.hymnstudio.hostpreview:drawable/emergency_orb = 0x7f08056a
+          top.jianpushibie.hymnstudio.hostpreview:drawable/ic_stop_notification = 0x7f08056b
+          top.jianpushibie.hymnstudio.hostpreview:drawable/$emergency_orb__0 = 0x7f08056c
+          EOF
+          "$bt/aapt2" link -I "$platform" --manifest merged/AndroidManifest.xml --stable-ids merged/stable-ids.txt --java generated --custom-package top.jianpushibie.hymnstudio.orb --min-sdk-version 34 --target-sdk-version 34 --version-code 1 --version-name 'r8-local-only' -o merged/resources.apk merged/res.zip
+          mapfile -d '' java_sources < <(find android_local/safety/src/main/java android_local/capture/src/main/java generated merged -name '*.java' -print0)
+          javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -d classes "${java_sources[@]}"
+          mapfile -d '' kotlin_sources < <(find android_local/orb/src/main/java -name '*.kt' -print0)
+          stdlib="$khome/lib/kotlin-stdlib.jar"
+          "$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$stdlib:classes" -d classes "${kotlin_sources[@]}"
+          jar cf merged/app.jar -C classes .
+          # Compile app classes only; stdlib is a compile-time dependency, never packaged.
+          "$bt/d8" --release --min-api 34 --lib "$platform" --classpath "$stdlib" --output dex merged/app.jar
+          python3 - <<'PY'
+          import struct,json,pathlib
+          prefix=("Lkotlin/","Lkotlinx/")
+          for p in sorted(pathlib.Path("dex").glob("classes*.dex")):
+              d=p.read_bytes()
+              u=lambda i:struct.unpack_from("<I",d,i)[0]
+              h=lambda i:struct.unpack_from("<H",d,i)[0]
+              so,to,po,fo,mo,co=[u(i) for i in (60,68,76,84,92,100)]
+              def st(i):
+                  o=u(so+4*i)
+                  while d[o]&128:o+=1
+                  o+=1
+                  return d[o:d.index(b"\0",o)].decode("utf-8","replace")
+              def typ(i):return st(u(to+4*i))
+              def proto(i):
+                  o=po+12*i; r=typ(u(o+4)); a=u(o+8)
+                  return "("+("".join(typ(h(a+4+2*j)) for j in range(u(a))) if a else "")+")"+r
+              defs=[typ(u(co+32*i)) for i in range(u(96))]
+              assert not any(x.startswith(prefix) for x in defs)
+              print("R9_DEFS "+json.dumps(defs,separators=(",",":")))
+              for i in range(u(88)):
+                  o=mo+8*i; owner=typ(h(o))
+                  if owner.startswith(prefix):print("R9_METHOD "+owner+" "+st(u(o+4))+proto(h(o+2)))
+              for i in range(u(80)):
+                  o=fo+8*i; owner=typ(h(o))
+                  if owner.startswith(prefix):print("R9_FIELD "+owner+" "+st(u(o+4))+":"+typ(h(o+2)))
+              for i in range(u(64)):
+                  t=typ(i)
+                  if t.startswith(prefix): print("R9_TYPE "+t)
+              print("R9_CANDIDATE_DEX_ONLY_OK",len(defs),len(d))
+          PY
+          echo R9_STATIC_ABI_INPUT_READY
+          # Retain the exact app-only DEX; this is not a production patch.
+          out="$RUNNER_TEMP/r8-output"
+          test -s dex/classes.dex
+          test "$(find dex -name 'classes*.dex' | wc -l)" -eq 1
+          cp dex/classes.dex "$out/candidate.dex"
+          cd "$out"
+          printf '%s  %s\n' 488a6f697b8b9019a157d55d276aa52aedf8387de608ff16fa97acc1cb6b1211 candidate.dex | sha256sum -c -
+          test "$(stat -c %s candidate.dex)" -eq 87280
+          sha256sum candidate.dex > SHA256SUMS.txt
+          printf '%s\n' 'R8 exact reproduction of Android-tested local-only candidate. Prior run 48764208781; not production host or component lifecycle acceptance. No APK, no signing, no OTA.' > scope.txt
+      - name: Retain exact hash-matching candidate as unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r8-output"
+          sha256sum -c SHA256SUMS.txt
+          tag="task20-r15-r8-candidate-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "R15 R8 exact local candidate TEST ONLY" --notes-file scope.txt candidate.dex SHA256SUMS.txt scope.txt
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name==\"$tag\") | {id,draft,html_url,assets:[.assets[]|{id,name,size,digest}]}"
+          echo R15_R8_EXACT_CANDIDATE_RETAINED
