@@ -167,8 +167,19 @@ jobs:
           }
           JAVA
           cat > manifest.xml <<'XML'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.abicheck"><uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/><application android:label="Hymn Studio R14 类加载检测" android:debuggable="true" android:allowBackup="false"><activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity><instrumentation android:name=".Test" android:targetPackage="top.jianpushibie.hymnstudio.abicheck"/></manifest>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.abicheck"><uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/><application android:label="Hymn Studio R14 类加载检测" android:debuggable="true" android:allowBackup="false"><activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application><instrumentation android:name=".Test" android:targetPackage="top.jianpushibie.hymnstudio.abicheck"/></manifest>
           XML
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          root=E.parse("manifest.xml").getroot()
+          ns="{http://schemas.android.com/apk/res/android}"
+          assert not root.findall("uses-permission")
+          app=root.find("application")
+          assert len(app)==1 and app[0].tag=="activity"
+          assert app[0].get(ns+"name")==".Main"
+          assert len(root.findall("instrumentation"))==1
+          print("R14_MANIFEST_PREFLIGHT_OK")
+          PY
           "$bt/aapt2" link -I "$platform" --manifest manifest.xml -A assets -o probe.unsigned.apk
           javac -encoding UTF-8 --release 8 -classpath "$platform" -d classes src/*.java
           "$bt/d8" --min-api 34 --lib "$platform" --output dex $(find classes -name '*.class')
