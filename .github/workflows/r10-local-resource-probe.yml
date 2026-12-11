@@ -1,0 +1,318 @@
+name: R10 offline DEX and resource diagnostic
+on:
+  push:
+    paths:
+      - '.github/workflows/r10-local-resource-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  host-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Build single offline diagnostic host from exact archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          bt="$sdk/build-tools/34.0.0"
+          platform="$sdk/platforms/android-34/android.jar"
+          lambda="$bt/core-lambda-stubs.jar"
+          test -s "$platform"; test -s "$lambda"
+          grep -Fx 'AndroidVersion.ApiLevel=34' "$sdk/platforms/android-34/source.properties"
+          grep -Fx 'Pkg.Revision=34.0.0' "$bt/source.properties"
+          mkdir -p "$RUNNER_TEMP/r8-tool" "$RUNNER_TEMP/r8-input" "$RUNNER_TEMP/r8-output"
+          cd "$RUNNER_TEMP/r8-tool"
+          curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 240 --retry 1 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.25/kotlin-compiler-1.9.25.zip
+          printf '%s  %s\n' 6ab72d6144e71cbbc380b770c2ad380972548c63ab6ed4c79f11c88f2967332e compiler.zip | sha256sum -c -
+          unzip -q compiler.zip
+          khome="$PWD/kotlinc"
+          "$khome/bin/kotlinc" -version 2>&1 | tee kotlin-version.log
+          grep -E 'kotlinc-jvm 1\.9\.25([[:space:]]|$)' kotlin-version.log
+          cd "$RUNNER_TEMP/r8-input"
+          git init
+          git -c protocol.file.allow=never fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          printf '%s  %s\n' 1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5 task20-r4-local-preview.zip | sha256sum -c -
+          mkdir source
+          unzip -q task20-r4-local-preview.zip -d source
+          cd source
+          sha256sum -c SHA256SUMS.txt
+          mkdir -p merged generated classes dex
+          # Create a new manifest; never edit or reuse the production manifest.
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          from pathlib import Path
+          ns="http://schemas.android.com/apk/res/android"
+          E.register_namespace("android",ns)
+          a=lambda key:"{"+ns+"}"+key
+          pkg="top.jianpushibie.hymnstudio.hostpreview"
+          base=Path("android_local")
+          orb=E.parse(base/"orb/src/main/AndroidManifest.xml").getroot()
+          cap=E.parse(base/"capture/src/main/AndroidManifest.xml").getroot()
+          root=E.Element("manifest",{"package":pkg})
+          allowed={"android.permission.SYSTEM_ALERT_WINDOW","android.permission.POST_NOTIFICATIONS","android.permission.FOREGROUND_SERVICE","android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"}
+          p={x.get(a("name")) for m in (orb,cap) for x in m.findall("uses-permission") if x.get(a("name")).startswith("android.permission.")}
+          assert p==allowed
+          for name in sorted(p): E.SubElement(root,"uses-permission",{a("name"):name})
+          local=pkg+".permission.LOCAL_STOP"
+          E.SubElement(root,"permission",{a("name"):local,a("protectionLevel"):"signature"})
+          E.SubElement(root,"uses-permission",{a("name"):local})
+          app=E.SubElement(root,"application",{a("label"):"Hymn 本地联合演练",a("allowBackup"):"false",a("theme"):"@android:style/Theme.Material.Light.NoActionBar"})
+          for mod,m in (("orb",orb),("capture",cap)):
+              for c in m.find("application"):
+                  assert c.tag in ("activity","service")
+                  name=c.get(a("name"))
+                  if name.startswith("."): name="top.jianpushibie.hymnstudio."+mod+name
+                  c.set(a("name"),name)
+                  c.set(a("exported"),"false")
+                  assert c.get(a("process")) is None
+                  for f in list(c):
+                      assert f.tag=="intent-filter"
+                      c.remove(f)
+                  app.append(c)
+          entry=E.SubElement(app,"activity",{a("name"):"top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity",a("exported"):"true"})
+          f=E.SubElement(entry,"intent-filter")
+          E.SubElement(f,"action",{a("name"):"android.intent.action.MAIN"})
+          E.SubElement(f,"category",{a("name"):"android.intent.category.LAUNCHER"})
+          E.ElementTree(root).write("merged/AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
+          assert len(app.findall("activity"))==3 and len(app.findall("service"))==1
+          print("R8_MANIFEST_MERGE_OK")
+          PY
+          cat > merged/HostPreviewActivity.java <<'EOF'
+          package top.jianpushibie.hymnstudio.hostpreview;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          /**
+           * Local-only integration harness. One exercise choice per process.
+           * No network, remote input, audio or actual session grant.
+           * A process restart is required to switch modes.
+           */
+          public final class HostPreviewActivity extends Activity {
+              private static final AtomicBoolean occupied = new AtomicBoolean(false);
+              private TextView status;
+              @Override public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout panel=new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(24,32,24,24);
+                  status=new TextView(this);
+                  status.setText("本地联合演练：每次进程只允许选择一种演练。无联网、无远控。切换请退出并停止应用进程。");
+                  panel.addView(status);
+                  Button orb=new Button(this); orb.setText("安全球本地演练");
+                  orb.setOnClickListener(v->open("top.jianpushibie.hymnstudio.orb.DemoActivity")); panel.addView(orb);
+                  Button capture=new Button(this); capture.setText("屏幕本地编码演练");
+                  capture.setOnClickListener(v->open("top.jianpushibie.hymnstudio.capture.CaptureDemoActivity")); panel.addView(capture);
+                  Button diagnostic=new Button(this); diagnostic.setText("共享停止核心（无媒体）");
+                  diagnostic.setOnClickListener(v->diagnose()); panel.addView(diagnostic);
+                  setContentView(panel);
+              }
+              private boolean reserve() {
+                  if(occupied.compareAndSet(false,true))return true;
+                  status.setText("本进程已选择演练，禁止切换或重叠启动。");return false;
+              }
+              private void open(String className) {
+                  if(!reserve())return;
+                  try {startActivity(new Intent().setClassName(getPackageName(),className));}
+                  catch(RuntimeException e){status.setText("启动失败，保留锁定；请停止应用进程。");}
+              }
+              private void diagnose() {
+                  if(!reserve())return;
+                  LocalEmergencyStop fence=null;
+                  try {
+                      fence=new LocalEmergencyStop(()->{},()->{},()->{});
+                      LocalEmergencyStop a=fence,b=fence;
+                      LocalEmergencyStop.Marker m=a.registerMarker(),n=b.registerMarker();
+                      boolean before=a==b&&m!=null&&n!=null&&a.pendingCount()==2;
+                      a.stop();
+                      boolean pass=before&&b.stopped()&&b.pendingCount()==0&&!b.claimMarker(n)&&b.registerMarker()==null;
+                      status.setText(pass?"同一停止核心的两个本地标记客户端已锁定；不涉及真实媒体。":"共享核心诊断失败，已锁定。");
+                  }catch(RuntimeException e){status.setText("诊断失败，已锁定。");}
+                  finally{if(fence!=null)fence.close();}
+              }
+          }
+          EOF
+          "$bt/aapt2" compile --dir android_local/orb/src/main/res -o merged/res.zip
+          "$bt/aapt2" link -I "$platform" --manifest merged/AndroidManifest.xml --java generated --custom-package top.jianpushibie.hymnstudio.orb --min-sdk-version 34 --target-sdk-version 34 --version-code 1 --version-name 'r8-local-only' -o merged/resources.apk merged/res.zip
+          mapfile -d '' java_sources < <(find android_local/safety/src/main/java android_local/capture/src/main/java generated merged -name '*.java' -print0)
+          javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -d classes "${java_sources[@]}"
+          mapfile -d '' kotlin_sources < <(find android_local/orb/src/main/java -name '*.kt' -print0)
+          stdlib="$khome/lib/kotlin-stdlib.jar"
+          "$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$stdlib:classes" -d classes "${kotlin_sources[@]}"
+          jar cf merged/app.jar -C classes .
+          # Compile app classes only; stdlib is a compile-time dependency, never packaged.
+          "$bt/d8" --release --min-api 34 --lib "$platform" --classpath "$stdlib" --output dex merged/app.jar
+          python3 - <<'PY'
+          import struct,json,pathlib
+          prefix=("Lkotlin/","Lkotlinx/")
+          for p in sorted(pathlib.Path("dex").glob("classes*.dex")):
+              d=p.read_bytes()
+              u=lambda i:struct.unpack_from("<I",d,i)[0]
+              h=lambda i:struct.unpack_from("<H",d,i)[0]
+              so,to,po,fo,mo,co=[u(i) for i in (60,68,76,84,92,100)]
+              def st(i):
+                  o=u(so+4*i)
+                  while d[o]&128:o+=1
+                  o+=1
+                  return d[o:d.index(b"\0",o)].decode("utf-8","replace")
+              def typ(i):return st(u(to+4*i))
+              def proto(i):
+                  o=po+12*i; r=typ(u(o+4)); a=u(o+8)
+                  return "("+("".join(typ(h(a+4+2*j)) for j in range(u(a))) if a else "")+")"+r
+              defs=[typ(u(co+32*i)) for i in range(u(96))]
+              assert not any(x.startswith(prefix) for x in defs)
+              print("R9_DEFS "+json.dumps(defs,separators=(",",":")))
+              for i in range(u(88)):
+                  o=mo+8*i; owner=typ(h(o))
+                  if owner.startswith(prefix):print("R9_METHOD "+owner+" "+st(u(o+4))+proto(h(o+2)))
+              for i in range(u(80)):
+                  o=fo+8*i; owner=typ(h(o))
+                  if owner.startswith(prefix):print("R9_FIELD "+owner+" "+st(u(o+4))+":"+typ(h(o+2)))
+              for i in range(u(64)):
+                  t=typ(i)
+                  if t.startswith(prefix): print("R9_TYPE "+t)
+              print("R9_CANDIDATE_DEX_ONLY_OK",len(defs),len(d))
+          PY
+          echo R9_STATIC_ABI_INPUT_READY
+          # Retain the exact app-only DEX; this is not a production patch.
+          out="$RUNNER_TEMP/r8-output"
+          test -s dex/classes.dex
+          test "$(find dex -name 'classes*.dex' | wc -l)" -eq 1
+          cp dex/classes.dex "$out/candidate.dex"
+          # Isolated diagnostic with no permissions or runnable media components.
+          mkdir -p probe/classes probe/dex
+          cat > probe/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.hostpreview">
+            <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+            <application android:label="Local ABI resource diagnostic" android:allowBackup="false"/>
+            <instrumentation android:name="top.jianpushibie.hymnstudio.diagnostic.ResourceProbe" android:targetPackage="top.jianpushibie.hymnstudio.hostpreview" android:functionalTest="true"/>
+          </manifest>
+          EOF
+          cat > probe/ResourceProbe.java <<'EOF'
+          package top.jianpushibie.hymnstudio.diagnostic;
+          import android.app.Instrumentation;
+          import android.content.Context;
+          import android.content.res.Resources;
+          import android.graphics.drawable.Drawable;
+          import android.os.Bundle;
+          import java.lang.reflect.Field;
+          public final class ResourceProbe extends Instrumentation {
+            @Override public void onCreate(Bundle args) {super.onCreate(args);start();}
+            @Override public void onStart(){
+              Bundle result=new Bundle();
+              try {
+                Context c=getTargetContext();
+                ClassLoader loader=c.getClassLoader();
+                String[] names={"top.jianpushibie.hymnstudio.orb.DemoActivity","top.jianpushibie.hymnstudio.orb.AndroidEmergencyOrb","top.jianpushibie.hymnstudio.capture.CaptureDemoActivity","top.jianpushibie.hymnstudio.capture.LocalCaptureService","top.jianpushibie.hymnstudio.safety.LocalEmergencyStop","top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity","kotlin.enums.EnumEntriesKt","kotlin.jvm.internal.Intrinsics","kotlin.math.MathKt","kotlin.ranges.RangesKt"};
+                for(String n:names){Class<?> k=Class.forName(n,false,loader);if(!k.getName().equals(n))throw new AssertionError(n);}
+                Resources resources=c.getResources();
+                Class<?> draw=Class.forName("top.jianpushibie.hymnstudio.orb.R$drawable",false,loader);
+                for(String n:new String[]{"emergency_orb","ic_stop_notification"}){
+                  Field f=draw.getField(n); int compiled=f.getInt(null);
+                  int actual=resources.getIdentifier(n,"drawable",c.getPackageName());
+                  if(actual==0||actual!=compiled||!n.equals(resources.getResourceEntryName(actual)))throw new AssertionError("resource mismatch:"+n);
+                  Drawable d=resources.getDrawable(actual,null);
+                  if(d==null)throw new AssertionError(n);
+                  result.putString(n,Integer.toHexString(actual));
+                }
+                result.putString("result","R10_ANDROID_CLASS_AND_RESOURCE_OK");
+                result.putInt("loaded_classes",names.length);
+                finish(0,result);
+              } catch(Throwable t){result.putString("error",t.toString());finish(1,result);}
+            }
+          }
+          EOF
+          "$bt/aapt2" link -I "$platform" --manifest probe/AndroidManifest.xml --min-sdk-version 34 --target-sdk-version 34 --version-code 1 --version-name 'r10-diagnostic-only' -o probe/resources.apk merged/res.zip
+          "$bt/aapt2" dump resources merged/resources.apk > "$out/r9-resource-ids.txt"
+          "$bt/aapt2" dump resources probe/resources.apk > "$out/r10-resource-ids.txt"
+          python3 - "$out" <<'PY'
+          import re,sys,pathlib,json
+          root=pathlib.Path(sys.argv[1])
+          names={"emergency_orb","ic_stop_notification"}
+          def ids(path):
+              s=path.read_text()
+              rows=re.findall(r"resource\s+(0x[0-9a-fA-F]+)\s+(?:[^\s:]+:)?drawable/([^\s]+)",s)
+              result={n:int(i,16) for i,n in rows if n in names}
+              assert set(result)==names,(path,rows)
+              return result
+          a=ids(root/"r9-resource-ids.txt"); b=ids(root/"r10-resource-ids.txt")
+          assert a==b,(a,b)
+          (root/"resource_mapping.json").write_text(json.dumps({n:hex(v) for n,v in a.items()},indent=2))
+          print("R10_RESOURCE_IDS_MATCH",a)
+          PY
+          javac -source 8 -target 8 -bootclasspath "$platform" -d probe/classes probe/ResourceProbe.java
+          jar cf probe/probe.jar -C probe/classes .
+          "$bt/d8" --release --min-api 34 --lib "$platform" --output probe/dex probe/probe.jar "$stdlib"
+          test "$(find probe/dex -name 'classes*.dex' | wc -l)" -eq 1
+          cp dex/classes.dex probe/dex/classes2.dex
+          cp probe/resources.apk probe/unaligned.apk
+          (cd probe/dex && zip -q -0 ../unaligned.apk classes*.dex)
+          "$bt/zipalign" -f 4 probe/unaligned.apk probe/aligned.apk
+          keytool -genkeypair -keystore probe/ephemeral.jks -storepass android -keypass android -alias diagnostic -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Offline Diagnostic' >/dev/null 2>&1
+          "$bt/apksigner" sign --ks probe/ephemeral.jks --ks-pass pass:android --key-pass pass:android --out "$out/diagnostic.TESTONLY.apk" probe/aligned.apk
+          "$bt/apksigner" verify "$out/diagnostic.TESTONLY.apk"
+          "$bt/aapt2" dump badging "$out/diagnostic.TESTONLY.apk" > "$out/diagnostic.badging.txt"
+          "$bt/aapt2" dump xmltree "$out/diagnostic.TESTONLY.apk" --file AndroidManifest.xml > "$out/diagnostic.manifest.txt"
+          if grep -q 'uses-permission:' "$out/diagnostic.badging.txt"; then exit 1; fi
+          python3 - "$out" <<'PY'
+          import pathlib,sys,zipfile,hashlib
+          root=pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root/"diagnostic.TESTONLY.apk") as z:
+              assert z.testzip() is None
+              assert z.read("classes2.dex")== (root/"candidate.dex").read_bytes()
+          print("R10_EXACT_CANDIDATE_IN_DIAGNOSTIC_OK")
+          PY
+          cd "$out"
+          sha256sum candidate.dex diagnostic.TESTONLY.apk resource_mapping.json > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          echo R10_BUILD_COMPLETE
+      - name: Archive offline diagnostic and candidate DEX without publishing
+        if: ${{ github.repository == 'lingdu257/if' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r8-output"
+          sha256sum -c SHA256SUMS.txt
+          tag="task20-r10-diagnostic-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "R10 offline class and resource diagnostic" --notes "Diagnostic only, zero permissions, no media components registered, separate package, ephemeral test signature. Candidate DEX is an analysis input only, not suitable for insertion into production. No OTA." candidate.dex diagnostic.TESTONLY.apk resource_mapping.json r9-resource-ids.txt r10-resource-ids.txt diagnostic.badging.txt diagnostic.manifest.txt SHA256SUMS.txt
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,url,assets --jq '{isDraft,url,assets:[.assets[]|{name,size}]}'
+          echo R10_DRAFT_SAVED
+      - name: Run class and resource diagnostic on Android emulator if available
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          if [[ ! -e /dev/kvm ]]; then echo R10_RUNTIME_BLOCKED_NO_KVM; exit 2; fi
+          sudo chmod 666 /dev/kvm
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          command -v sdkmanager
+          command -v avdmanager
+          command -v adb
+          image='system-images;android-34;google_apis;x86_64'
+          if [[ ! -f "$sdk/system-images/android-34/google_apis/x86_64/system.img" ]]; then
+            timeout 240 sdkmanager "$image" > "$RUNNER_TEMP/r10-sdk-install.log" 2>&1 || { tail -50 "$RUNNER_TEMP/r10-sdk-install.log"; echo R10_RUNTIME_BLOCKED_IMAGE; exit 3; }
+          fi
+          echo no | avdmanager create avd --force --name r10diag --package "$image"
+          emulator -avd r10diag -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/r10-emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device
+          for i in $(seq 1 90); do
+            [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { tail -50 "$RUNNER_TEMP/r10-emulator.log"; echo R10_RUNTIME_BLOCKED_BOOT; exit 4; }
+          adb shell getprop ro.build.version.sdk
+          adb install "$RUNNER_TEMP/r8-output/diagnostic.TESTONLY.apk"
+          adb shell am instrument -w -r top.jianpushibie.hymnstudio.hostpreview/top.jianpushibie.hymnstudio.diagnostic.ResourceProbe | tee "$RUNNER_TEMP/r10-instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: result=R10_ANDROID_CLASS_AND_RESOURCE_OK' "$RUNNER_TEMP/r10-instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: loaded_classes=10' "$RUNNER_TEMP/r10-instrument.log"
+          adb uninstall top.jianpushibie.hymnstudio.hostpreview
+          echo R10_ACTUAL_ANDROID_RUNTIME_OK
