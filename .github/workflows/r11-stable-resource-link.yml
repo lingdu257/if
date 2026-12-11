@@ -52,4 +52,21 @@ jobs:
           cat emitted-ids.txt
           "$aapt" dump xmltree resources-only.apk --file res/drawable-v21/emergency_orb.xml | tee vector.txt
           grep -iF '0x7f08056c' vector.txt
+          # Export only the already-public, permissionless, code-free resource fixture.
+          # No Actions storage, release, host APK, or executable DEX.
+          python3 - <<'PY'
+          import zipfile,pathlib,hashlib,base64
+          p=pathlib.Path('resources-only.apk')
+          data=p.read_bytes()
+          assert len(data)<=65536
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              assert 'resources.arsc' in z.namelist()
+              assert not any(n.endswith('.dex') or n.startswith('lib/') for n in z.namelist())
+              assert all(n in ('AndroidManifest.xml','resources.arsc') or n.startswith('res/drawable') for n in z.namelist()),z.namelist()
+          print('R11_RESOURCE_FIXTURE_SHA256',hashlib.sha256(data).hexdigest(),len(data))
+          encoded=base64.b64encode(data).decode()
+          for i in range(0,len(encoded),1200):
+              print('R11_RESOURCE_FIXTURE_B64',i//1200,encoded[i:i+1200])
+          PY
           echo 'No production host uploaded or modified; no DEX compiled; no release.'
