@@ -1,0 +1,223 @@
+name: R15 offline synthetic codec and worker cleanup
+on:
+  push:
+    paths:
+      - '.github/workflows/r15-synthetic-codec-cleanup.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Build permissionless local test from exact archived candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/r15-codec"/{src,classes,dex}
+          cd "$RUNNER_TEMP/r15-codec"
+          gh api -H 'Accept: application/octet-stream' repos/lingdu257/if/releases/assets/864585721 > old.apk
+          printf '%s  %s\n' d3258c28fb5e276fc389f569aba83b2b15b3dd0aeeebbe779a236d6ab288d7fd old.apk | sha256sum -c -
+          unzip -p old.apk classes2.dex > candidate.dex
+          printf '%s  %s\n' 66da9b4bd874cd906e2cdc4450db546d2a64690c284636ff5bb5c83899655954 candidate.dex | sha256sum -c -
+          unzip -p old.apk classes.dex > dependencies.dex
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          platform="$ANDROID_HOME/platforms/android-34/android.jar"
+          cat > manifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.codeccheck">
+            <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+            <application android:label="Local synthetic codec cleanup TEST ONLY" android:allowBackup="false"/>
+            <instrumentation android:name=".Probe" android:targetPackage="top.jianpushibie.hymnstudio.codeccheck"/>
+          </manifest>
+          XML
+          cat > src/Probe.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.codeccheck;
+          import android.app.Instrumentation;
+          import android.os.*;
+          import android.media.*;
+          import android.view.Surface;
+          import java.lang.reflect.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.*;
+          public final class Probe extends Instrumentation {
+              static void check(boolean ok,String msg){if(!ok)throw new AssertionError(msg);}
+              static Field field(Class<?> c,String n)throws Exception{Field f=c.getDeclaredField(n);f.setAccessible(true);return f;}
+              static Method method(Class<?> c,String n,Class<?>... t)throws Exception{Method m=c.getDeclaredMethod(n,t);m.setAccessible(true);return m;}
+              @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+              @Override public void onStart(){
+                  Bundle b=new Bundle();
+                  try {
+                      ClassLoader l=getTargetContext().getClassLoader();
+                      Class<?> service=Class.forName("top.jianpushibie.hymnstudio.capture.LocalCaptureService",true,l);
+                      Class<?> workerExit=Class.forName("top.jianpushibie.hymnstudio.capture.WorkerExit",true,l);
+                      Method cleanup=method(service,"cleanup"),confirm=method(workerExit,"confirm",Thread.class,long.class);
+                      for(int mode=0;mode<3;mode++){
+                          final int testMode=mode;
+                          Object instance=service.getDeclaredConstructor().newInstance();
+                          HandlerThread worker=new HandlerThread("synthetic-cleanup-"+mode);worker.start();
+                          Handler handler=new Handler(worker.getLooper());
+                          field(service,"work").set(instance,handler);
+                          AtomicReference<Throwable> failure=new AtomicReference<>();
+                                                          CountDownLatch done=new CountDownLatch(1);
+                          check(handler.post(()->{
+                              MediaCodec codec=null; Surface surface=null;
+                              try{
+                                  // No display, projection, camera, input frames, storage, or transmission.
+                                  if(testMode!=0){
+                                      codec=MediaCodec.createEncoderByType("video/avc");
+                                      codecRef.set(codec);
+                                      MediaFormat f=MediaFormat.createVideoFormat("video/avc",320,240);
+                                      f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                                      f.setInteger(MediaFormat.KEY_BIT_RATE,256000);
+                                      f.setInteger(MediaFormat.KEY_FRAME_RATE,15);
+                                      f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+                                      codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+                                      surface=codec.createInputSurface();surfaceRef.set(surface);
+                                      check(surface.isValid(),"invalid input surface");
+                                      field(service,"codec").set(instance,codec);
+                                      field(service,"surface").set(instance,surface);
+                                      if(testMode==2){codec.start();field(service,"codecStarted").setBoolean(instance,true);}
+                                  }
+                                  check((Boolean)cleanup.invoke(instance),"actual cleanup failed "+testMode);
+                                  check(field(service,"codec").get(instance)==null&&field(service,"surface").get(instance)==null,"stale resource refs");
+                                  check(!field(service,"codecStarted").getBoolean(instance),"stale started flag");
+                                  if(surface!=null)check(!surface.isValid(),"surface still valid");
+                                  if(codec!=null){
+                                      boolean released=false;
+                                      try{codec.getOutputFormat();}catch(IllegalStateException expected){released=true;}
+                                      check(released,"codec still callable");
+                                  }
+                                  check((Boolean)cleanup.invoke(instance),"repeated cleanup failed");
+                              }catch(Throwable e){
+                                  failure.set(e);
+                                  if(codec!=null)try{codec.release();}catch(Exception ignored){}
+                                  if(surface!=null)try{surface.release();}catch(Exception ignored){}
+                              }finally{worker.quitSafely();done.countDown();}
+                          }),"worker post rejected");
+                          check(done.await(15,TimeUnit.SECONDS),"worker cleanup timeout "+mode);
+                          check((Boolean)confirm.invoke(null,worker,2000L),"actual worker termination not confirmed");
+                          if(failure.get()!=null)throw new AssertionError("mode "+mode,failure.get());
+                          b.putString("mode_"+mode,mode==0?"EMPTY_PASS":mode==1?"CONFIGURED_CODEC_SURFACE_PASS":"STARTED_CODEC_SURFACE_PASS");
+                      }
+                      b.putString("result","R15_SYNTHETIC_CODEC_CLEANUP_OK");
+                      b.putInt("api",Build.VERSION.SDK_INT);
+                      finish(0,b);
+                  }catch(Throwable t){b.putString("error",android.util.Log.getStackTraceString(t));finish(1,b);}
+              }
+          }
+          JAVA
+          "$bt/aapt2" link -I "$platform" --manifest manifest.xml -o unsigned.apk
+          javac -encoding UTF-8 --release 8 -classpath "$platform" -d classes src/Probe.java
+          "$bt/d8" --min-api 34 --lib "$platform" --output dex $(find classes -name '*.class')
+          cp dependencies.dex dex/classes2.dex
+          cp candidate.dex dex/classes3.dex
+          (cd dex && zip -q -0 ../unsigned.apk classes*.dex)
+          "$bt/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore local.jks -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 2 -dname CN=LocalCodecTest -noprompt
+          "$bt/apksigner" sign --ks local.jks --ks-pass pass:android --key-pass pass:android --out TESTONLY.apk aligned.apk
+          "$bt/apksigner" verify TESTONLY.apk
+          "$bt/aapt2" dump permissions TESTONLY.apk | tee permissions.txt
+          if grep -F 'uses-permission' permissions.txt; then exit 1; fi
+          "$bt/aapt2" dump xmltree TESTONLY.apk --file AndroidManifest.xml > manifest.txt
+          if grep -Eq 'E: (activity|service|receiver|provider)( |$)' manifest.txt; then exit 1; fi
+          sha256sum TESTONLY.apk candidate.dex > SHA256SUMS.txt
+          echo R15_EXACT_CANDIDATE_SYNTHETIC_BUILD_OK
+      - name: Test actual codec and worker cleanup without capture or input frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 600 /dev/kvm
+          # Do not assume a hosted runner has the emulator executable installed.
+          command -v sdkmanager
+          command -v avdmanager
+          if [[ ! -x "$sdk/emulator/emulator" || ! -x "$sdk/platform-tools/adb" ]]; then
+            timeout 300 sdkmanager --install 'emulator' 'platform-tools' > "$RUNNER_TEMP/emulator-sdk.log" 2>&1 || { tail -80 "$RUNNER_TEMP/emulator-sdk.log"; exit 7; }
+          fi
+          test -x "$sdk/emulator/emulator"
+          test -x "$sdk/platform-tools/adb"
+          hash -r
+          command -v emulator
+          command -v adb
+          # Install host runtime dependencies even with audio disabled.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libegl1 libdbus-1-3 libfontconfig1 libasound2t64 libtcmalloc-minimal4
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          # The SDK launcher sets its own bundled library search path.
+          # A bare ldd of QEMU falsely marks bundled Qt / emulator libraries missing.
+          sdk_libs="$sdk/emulator/lib64:$sdk/emulator/lib64/qt/lib:$sdk/emulator/lib64/gles_swiftshader:$sdk/emulator/lib64/vulkan"
+          LD_LIBRARY_PATH="$sdk_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu" | tee "$RUNNER_TEMP/qemu-ldd.log"
+          if grep -F 'not found' "$RUNNER_TEMP/qemu-ldd.log"; then
+            echo R10_QEMU_LDD_WARNING_USE_SDK_LAUNCHER
+          fi
+          # Do not export LD_LIBRARY_PATH globally; use the official launcher as the actual preflight.
+          emulator -version
+          emulator -accel-check
+          image='system-images;android-36;google_apis;x86_64'
+          if [[ ! -f "$sdk/system-images/android-36/google_apis/x86_64/system.img" ]]; then
+            timeout 300 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
+          fi
+          # Use the same explicit AVD directory for avdmanager and emulator.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/r10-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name r10retry --package "$image" --path "$ANDROID_AVD_HOME/r10retry.avd"
+          find "$ANDROID_USER_HOME" -maxdepth 3 -type f -print
+          test -s "$ANDROID_AVD_HOME/r10retry.avd/config.ini"
+          # Some SDK versions place the index in a different user directory.
+          # Recreate only the index for this isolated test AVD if necessary.
+          if [[ ! -s "$ANDROID_AVD_HOME/r10retry.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/r10retry.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/r10retry.avd" > "$ANDROID_AVD_HOME/r10retry.ini"
+          fi
+          cat "$ANDROID_AVD_HOME/r10retry.ini"
+          emulator -list-avds | tee "$RUNNER_TEMP/avds.log"
+          grep -Fx r10retry "$RUNNER_TEMP/avds.log"
+          adb start-server
+          log="$RUNNER_TEMP/emulator.log"
+          emulator -avd r10retry -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            rc=$?
+            echo "R10_RUNTIME_RETRY_EXIT=$rc"
+            adb devices -l || true
+            tail -100 "$log" || true
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            kill "$pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo R10_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
+            if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] || { echo R10_ADB_NOT_READY; exit 5; }
+          for i in $(seq 1 90); do
+            [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { echo R10_ANDROID_BOOT_TIMEOUT; exit 6; }
+          adb -s emulator-5554 shell getprop ro.build.version.sdk
+          pkg=top.jianpushibie.hymnstudio.codeccheck
+          adb -s emulator-5554 install "$RUNNER_TEMP/r15-codec/TESTONLY.apk"
+          timeout 90 adb -s emulator-5554 shell am instrument -w -r "$pkg/$pkg.Probe" | tee "$RUNNER_TEMP/r15-codec/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: result=R15_SYNTHETIC_CODEC_CLEANUP_OK' "$RUNNER_TEMP/r15-codec/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: mode_2=STARTED_CODEC_SURFACE_PASS' "$RUNNER_TEMP/r15-codec/instrument.log"
+          adb -s emulator-5554 uninstall "$pkg"
+      - name: Keep logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R15_SYNTHETIC_CODEC_EVIDENCE
+          path: |
+            ${{ runner.temp }}/r15-codec/instrument.log
+            ${{ runner.temp }}/r15-codec/manifest.txt
+            ${{ runner.temp }}/r15-codec/SHA256SUMS.txt
+          if-no-files-found: warn
+          retention-days: 3
