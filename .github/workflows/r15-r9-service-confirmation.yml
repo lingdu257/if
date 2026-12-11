@@ -1,0 +1,922 @@
+name: R15 R9 local service completion confirmation
+on:
+  push:
+    paths:
+      - '.github/workflows/r15-r9-service-confirmation.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  host-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Build single offline diagnostic host from exact archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          bt="$sdk/build-tools/34.0.0"
+          platform="$sdk/platforms/android-34/android.jar"
+          lambda="$bt/core-lambda-stubs.jar"
+          test -s "$platform"; test -s "$lambda"
+          grep -Fx 'AndroidVersion.ApiLevel=34' "$sdk/platforms/android-34/source.properties"
+          grep -Fx 'Pkg.Revision=34.0.0' "$bt/source.properties"
+          mkdir -p "$RUNNER_TEMP/r8-tool" "$RUNNER_TEMP/r8-input" "$RUNNER_TEMP/r8-output"
+          cd "$RUNNER_TEMP/r8-tool"
+          curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 240 --retry 1 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.25/kotlin-compiler-1.9.25.zip
+          printf '%s  %s\n' 6ab72d6144e71cbbc380b770c2ad380972548c63ab6ed4c79f11c88f2967332e compiler.zip | sha256sum -c -
+          unzip -q compiler.zip
+          khome="$PWD/kotlinc"
+          "$khome/bin/kotlinc" -version 2>&1 | tee kotlin-version.log
+          grep -E 'kotlinc-jvm 1\.9\.25([[:space:]]|$)' kotlin-version.log
+          cd "$RUNNER_TEMP/r8-input"
+          git init
+          git -c protocol.file.allow=never fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          printf '%s  %s\n' 1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5 task20-r4-local-preview.zip | sha256sum -c -
+          mkdir source
+          unzip -q task20-r4-local-preview.zip -d source
+          cd source
+          sha256sum -c SHA256SUMS.txt
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root=Path("android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb")
+          def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          p=root/"OrbModel.kt"
+          assert digest(p)=="8fcb2e2df96106131d64283857e5d2413b857e0c9ae9f8ad81a35e715bb58c73"
+          s=p.read_text()
+          start=s.index("    var cleanupFailed=false; private set")
+          end=s.index("\n}\n/** Movement threshold",start)
+          s=s[:start]+'''    var cleanupFailed=false; private set
+              private var inOperation=false
+              private var cleanupStarted=false
+              var cleanupComplete=false; private set
+              private fun ui(){check(Thread.currentThread()===owner){"UI thread required"}}
+              // A reentrant stop closes the fence immediately. Surface cleanup waits until
+              // the in-flight local callback returns, so a late attachment cannot escape it.
+              private fun operation(action:()->Boolean):Boolean {
+                  if(inOperation)return false
+                  inOperation=true
+                  return try {action()} finally {inOperation=false;if(state==State.STOPPED)cleanup()}
+              }
+              fun show(bounds:Bounds):Boolean {
+                  ui(); if(state!=State.NEW||inOperation)return false
+                  if(fence.stopped() || !geometry.fits(bounds)){stop();return false}
+                  return operation {
+                      try {
+                          val p=geometry.initial(bounds)
+                          if(!surface.attach(p)||fence.stopped()||!surface.publishBackup()||fence.stopped()||!surface.locallyHealthy()||fence.stopped()){stop();false}
+                          else {position=p;state=State.VISIBLE;true}
+                      }catch(e:Exception){stop();false}
+                  }
+              }
+              fun moveTo(p:Point,b:Bounds):Boolean {
+                  ui(); if(state!=State.VISIBLE||inOperation)return false
+                  if(fence.stopped()||!geometry.fits(b)){stop();return false}
+                  return operation {
+                      try {val next=geometry.clamp(p,b);if(!surface.move(next)||fence.stopped()){stop();false}else{position=next;true}}catch(e:Exception){stop();false}
+                  }
+              }
+              fun reflow(b:Bounds)=moveTo(position?:Point(b.left,b.top),b)
+              fun checkHealth():Boolean {
+                  ui();if(state!=State.VISIBLE||inOperation)return false
+                  return operation {
+                      try {if(fence.stopped()||!surface.locallyHealthy()||fence.stopped()){stop();false}else true}catch(e:Exception){stop();false}
+                  }
+              }
+              /** First action is the irreversible local fence. No server or confirmation. */
+              fun stop() {
+                  fence.stop();ui()
+                  state=State.STOPPED;position=null
+                  if(!inOperation)cleanup()
+              }
+              private fun cleanup(){
+                  if(cleanupStarted)return
+                  cleanupStarted=true
+                  try {surface.removeOrb()}catch(e:Exception){cleanupFailed=true}
+                  try {surface.removeBackup()}catch(e:Exception){cleanupFailed=true}
+                  cleanupComplete=true
+              }'''+s[end:]
+          p.write_text(s)
+          assert digest(p)=="9be9be9bbb79964cf8705d3a147b24b012d88c0279ac3c3313e049e39eb55ab2",digest(p)
+          p=root/"AndroidEmergencyOrb.kt"
+          assert digest(p)=="c0acc00bf05c015d38f6fc6997d8c3dc05d9a3a43445234ca5dfb4830a243772"
+          s=p.read_text()
+          def replace(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          replace("controller.state==OrbController.State.STOPPED && !controller.cleanupFailed","controller.state==OrbController.State.STOPPED && controller.cleanupComplete && !controller.cleanupFailed")
+          replace("        controller.stop()\n        if(controller.cleanupFailed)","        controller.stop()\n        // A reentrant stop can return before the in-flight local callback finishes.\n        if(!controller.cleanupComplete)return\n        if(controller.cleanupFailed)")
+          replace("controller.state==OrbController.State.STOPPED&&!posted","controller.state==OrbController.State.STOPPED&&controller.cleanupComplete&&!posted")
+          p.write_text(s)
+          assert digest(p)=="bbff716472ae1cdea5c306c7d1561d91405dbabe13580f3e3f4508869b200da7",digest(p)
+          # R8: keep the local lease held until all stop callbacks finish successfully.
+          replace("    private val ownerToken=Any()","    private val ownerToken=Any()\n    private var leaseHeld=false\n    private var stopCompletion:StopCompletion?=null")
+          replace("&& !restartRequired() && !posted && notificationRemoval==null","&& !restartRequired() && !leaseHeld && !posted && notificationRemoval==null && stopCompletion==null")
+          replace("if(restartRequired()||!processLease.acquire(ownerToken)){stop();return false}\n        return try {","if(restartRequired()||!processLease.acquire(ownerToken)){stop();return false}\n        leaseHeld=true\n        return try {")
+          replace("    private fun releaseLeaseAfterCleanup(){\n        if(!restartRequired()&&controller.state==OrbController.State.STOPPED&&controller.cleanupComplete&&!posted&&notificationRemoval==null)processLease.release(ownerToken)\n    }",'''    private fun releaseLeaseAfterCleanup(){
+              if(restartRequired()||!leaseHeld||controller.state!=OrbController.State.STOPPED||!controller.cleanupComplete||controller.cleanupFailed||posted||notificationRemoval!=null)return
+              // A removed window/notification is not proof that asynchronous cleanup succeeded.
+              if(stopCompletion==null){stopCompletion=StopCompletion(fence,SystemClock.elapsedRealtime());verifyStopCompletion()}
+          }
+          private fun verifyStopCompletion(){
+              val check=stopCompletion?:return
+              if(restartRequired()){check.fail();return}
+              when(check.observe(SystemClock.elapsedRealtime())){
+                  StopCompletion.State.CONFIRMED->{
+                      if(processLease.release(ownerToken)){leaseHeld=false;stopCompletion=null}else processBlocked.set(true)
+                  }
+                  StopCompletion.State.FAILED->processBlocked.set(true)
+                  StopCompletion.State.WAITING->{if(!dispatch.submit{handler.postDelayed({verifyStopCompletion()},100L)}){check.fail();processBlocked.set(true)}}
+              }
+          }'''.replace("\n","\n    "))
+          p.write_text(s)
+          assert digest(p)=="239b875275e45f5f1d39f8659ffb0893abd49cbfe1a52f021d995cff54d2fa90",digest(p)
+          PY
+          cat > android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb/StopCompletion.kt <<'KT'
+          package top.jianpushibie.hymnstudio.orb
+
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop
+
+          /** Nonblocking, bounded local cleanup confirmation; never authorizes a session.
+           * Main-thread confined. Any failure is terminal until process restart. */
+          class StopCompletion(private val fence: LocalEmergencyStop, private val startedAt:Long) {
+              enum class State { WAITING, CONFIRMED, FAILED }
+              var state=State.WAITING; private set
+              private var last=startedAt
+              init { require(startedAt>=0L) }
+              fun fail():State { if(state==State.WAITING)state=State.FAILED;return state }
+              fun observe(now:Long):State {
+                  if(state!=State.WAITING)return state
+                  if(now<last||now-startedAt>=8000L||!fence.stopped())return fail()
+                  last=now
+                  if(LocalEmergencyStop.Resource.values().any{fence.result(it)==LocalEmergencyStop.Result.FAILED})return fail()
+                  try { if(fence.awaitCleanup(0L))state=State.CONFIRMED }
+                  catch(e:InterruptedException){Thread.currentThread().interrupt();return fail()}
+                  return state
+              }
+          }
+          KT
+          printf '%s  %s\n' 7ab2901b851b7f65b45b256241252d48c12a31b11d12c5eacfc37fc8879ea06b android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb/StopCompletion.kt | sha256sum -c -
+          echo R15_R8_EXACT_SOURCE_SHA_OK
+          # R9: defensive local service shutdown confirmation only. No consent or capture start changes.
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          root=Path("android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture")
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          p=root/"CleanupOutcome.java"
+          assert sha(p)=="dffc610b8adffd955a2f682356cd810293f370b3ab9a30b7581172e276e4c6ff"
+          p.write_text('''package top.jianpushibie.hymnstudio.capture;
+          
+          import java.util.concurrent.atomic.AtomicReference;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          
+          /** Local stop confirmation: physical resource release alone is not full completion. */
+          final class CleanupOutcome {
+              enum State { WAITING, RUNNING, RELEASED, SUCCEEDED, FAILED }
+              private final AtomicReference<State> state = new AtomicReference<>(State.WAITING);
+              boolean begin(){return state.compareAndSet(State.WAITING, State.RUNNING);}
+              boolean finish(boolean success){return state.compareAndSet(State.RUNNING, success?State.RELEASED:State.FAILED);}
+              void fail(){
+                  for(;;){State old=state.get();if(old==State.SUCCEEDED||old==State.FAILED)return;
+                      if(state.compareAndSet(old,State.FAILED))return;}
+              }
+              /** Called only after a stop request; never blocks the main thread. */
+              State observe(LocalEmergencyStop fence,long elapsed){
+                  State old=state.get();if(old==State.SUCCEEDED||old==State.FAILED)return old;
+                  if(fence==null||!fence.stopped()||elapsed<0||elapsed>=8000L){fail();return state.get();}
+                  for(LocalEmergencyStop.Resource r:LocalEmergencyStop.Resource.values()){
+                      if(fence.result(r)==LocalEmergencyStop.Result.FAILED){fail();return state.get();}
+                  }
+                  if(old==State.RELEASED){
+                      try{if(fence.awaitCleanup(0L))state.compareAndSet(State.RELEASED,State.SUCCEEDED);}
+                      catch(InterruptedException e){Thread.currentThread().interrupt();fail();}
+                  }
+                  return state.get();
+              }
+              State state(){return state.get();}
+              boolean succeeded(){return state.get()==State.SUCCEEDED;}
+              boolean terminal(){State s=state.get();return s==State.SUCCEEDED||s==State.FAILED;}
+          }
+          ''')
+          assert sha(p)=="bea08ebe69f29980d37661771dfbcf22a808a95eb0704d952f0e45a70f2b3de0",sha(p)
+          p=root/"LocalCaptureService.java"
+          assert sha(p)=="658df45d8efd7abf25cc27416eb873d35506fcd62d9217e00a6ae3af7b68f137"
+          s=p.read_text()
+          def replace(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          replace('    private final CleanupOutcome cleanupOutcome=new CleanupOutcome();','''    private final CleanupOutcome cleanupOutcome=new CleanupOutcome();
+              // Guarded by this instance monitor; confirmation polling executes on main only.
+              private boolean confirmationScheduled;
+              private long confirmationStart;
+              private final Runnable confirmationCheck=this::verifyCleanup;''')
+          replace('            if(fence!=null)fence.stop();\n            if(cleanupOutcome.begin())cleanupOutcome.finish(false);','''            if(fence!=null)requestStop("服务初始化异常");
+                      cleanupOutcome.fail();''')
+          replace('''        if(fence!=null&&fence.stop()&&live==this&&!cleanupOutcome.terminal())status=why+" · 正在清理";
+                  // Keep the visible foreground stop notification until cleanup is attempted.''','''        if(fence!=null&&fence.stop()&&live==this&&!cleanupOutcome.terminal())status=why+" · 正在清理";
+                  if(fence!=null&&fence.stopped()&&live==this)scheduleConfirmation();
+                  // A stop request is not a release confirmation.''')
+          a=s.index('    /** Called by the independent stop worker, never by the media HandlerThread. */');b=s.index('    @Override public void onDestroy()',a)
+          s=s[:a]+'''    /** Called by the independent stop worker, never by the media HandlerThread. */
+              private synchronized void publishCleanup(boolean released){
+                  if(!released)blocked=true;
+                  cleanupOutcome.finish(released);
+                  if(live!=this)return;
+                  // This callback has not returned yet. Do not declare completion here.
+                  status=released&&!blocked?"资源已释放，等待完整停止确认":"停止已锁定，资源清理未确认；请重启演练进程";
+                  scheduleConfirmation();
+              }
+              private synchronized void scheduleConfirmation(){
+                  if(live!=this||confirmationScheduled)return;
+                  confirmationScheduled=true;confirmationStart=SystemClock.elapsedRealtime();
+                  try{if(!main.post(confirmationCheck))confirmationDispatchFailed();}
+                  catch(RuntimeException e){confirmationDispatchFailed();}
+              }
+              private synchronized void confirmationDispatchFailed(){
+                  cleanupOutcome.fail();blocked=true;confirmationScheduled=false;
+                  if(live==this)status="停止已锁定，主线程确认投递失败；请重启演练进程";
+              }
+              private synchronized void verifyCleanup(){
+                  if(live!=this){confirmationScheduled=false;return;}
+                  CleanupOutcome.State state=cleanupOutcome.observe(fence,SystemClock.elapsedRealtime()-confirmationStart);
+                  if(state!=CleanupOutcome.State.SUCCEEDED&&state!=CleanupOutcome.State.FAILED){
+                      try{if(!main.postDelayed(confirmationCheck,100L))confirmationDispatchFailed();}
+                      catch(RuntimeException e){confirmationDispatchFailed();}
+                      return;
+                  }
+                  confirmationScheduled=false;
+                  if(state==CleanupOutcome.State.FAILED)blocked=true;
+                  if(destroyed){
+                      status=cleanupOutcome.succeeded()&&!blocked?"本地采集已停止":"停止已锁定，资源清理存在异常；请重启演练进程";
+                      live=null;running=false;
+                  }else{
+                      status=cleanupOutcome.succeeded()&&!blocked?"完整清理已确认，正在结束服务":"停止已锁定，清理未确认；请重启演练进程";
+                      try{stopSelf();}catch(RuntimeException e){blocked=true;status="停止已锁定，服务结束未确认；请重启演练进程";}
+                  }
+              }
+          '''+s[b:]
+          replace('        destroyed=true;if(fence!=null)fence.stop();','        destroyed=true;if(fence!=null)requestStop("服务销毁");')
+          replace('        if(live==this&&cleanupOutcome.terminal()){status=cleanupOutcome.succeeded()&&!blocked?"本地采集已停止":"停止已锁定，资源清理存在异常；请重启演练进程";live=null;running=false;}','''        if(live==this&&cleanupOutcome.terminal()){
+                      try{main.removeCallbacks(confirmationCheck);}catch(RuntimeException e){blocked=true;}
+                      confirmationScheduled=false;
+                      status=cleanupOutcome.succeeded()&&!blocked?"本地采集已停止":"停止已锁定，资源清理存在异常；请重启演练进程";
+                      live=null;running=false;
+                  }''')
+          p.write_text(s)
+          assert sha(p)=="e68aad09bccac98e1899cb2b98807ccdd4f94af3711eadf4cb7193911a1ac8b8",sha(p)
+          print("R15_R9_EXACT_SOURCE_SHA_OK")
+          PY
+          mkdir -p merged generated classes dex
+          # Create a new manifest; never edit or reuse the production manifest.
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          from pathlib import Path
+          ns="http://schemas.android.com/apk/res/android"
+          E.register_namespace("android",ns)
+          a=lambda key:"{"+ns+"}"+key
+          pkg="top.jianpushibie.hymnstudio.hostpreview"
+          base=Path("android_local")
+          orb=E.parse(base/"orb/src/main/AndroidManifest.xml").getroot()
+          cap=E.parse(base/"capture/src/main/AndroidManifest.xml").getroot()
+          root=E.Element("manifest",{"package":pkg})
+          allowed={"android.permission.SYSTEM_ALERT_WINDOW","android.permission.POST_NOTIFICATIONS","android.permission.FOREGROUND_SERVICE","android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"}
+          p={x.get(a("name")) for m in (orb,cap) for x in m.findall("uses-permission") if x.get(a("name")).startswith("android.permission.")}
+          assert p==allowed
+          for name in sorted(p): E.SubElement(root,"uses-permission",{a("name"):name})
+          local=pkg+".permission.LOCAL_STOP"
+          E.SubElement(root,"permission",{a("name"):local,a("protectionLevel"):"signature"})
+          E.SubElement(root,"uses-permission",{a("name"):local})
+          app=E.SubElement(root,"application",{a("label"):"Hymn 本地联合演练",a("allowBackup"):"false",a("theme"):"@android:style/Theme.Material.Light.NoActionBar"})
+          for mod,m in (("orb",orb),("capture",cap)):
+              for c in m.find("application"):
+                  assert c.tag in ("activity","service")
+                  name=c.get(a("name"))
+                  if name.startswith("."): name="top.jianpushibie.hymnstudio."+mod+name
+                  c.set(a("name"),name)
+                  c.set(a("exported"),"false")
+                  assert c.get(a("process")) is None
+                  for f in list(c):
+                      assert f.tag=="intent-filter"
+                      c.remove(f)
+                  app.append(c)
+          entry=E.SubElement(app,"activity",{a("name"):"top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity",a("exported"):"true"})
+          f=E.SubElement(entry,"intent-filter")
+          E.SubElement(f,"action",{a("name"):"android.intent.action.MAIN"})
+          E.SubElement(f,"category",{a("name"):"android.intent.category.LAUNCHER"})
+          E.ElementTree(root).write("merged/AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
+          assert len(app.findall("activity"))==3 and len(app.findall("service"))==1
+          print("R8_MANIFEST_MERGE_OK")
+          PY
+          cat > merged/HostPreviewActivity.java <<'EOF'
+          package top.jianpushibie.hymnstudio.hostpreview;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          /**
+           * Local-only integration harness. One exercise choice per process.
+           * No network, remote input, audio or actual session grant.
+           * A process restart is required to switch modes.
+           */
+          public final class HostPreviewActivity extends Activity {
+              private static final AtomicBoolean occupied = new AtomicBoolean(false);
+              private TextView status;
+              @Override public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout panel=new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(24,32,24,24);
+                  status=new TextView(this);
+                  status.setText("本地联合演练：每次进程只允许选择一种演练。无联网、无远控。切换请退出并停止应用进程。");
+                  panel.addView(status);
+                  Button orb=new Button(this); orb.setText("安全球本地演练");
+                  orb.setOnClickListener(v->open("top.jianpushibie.hymnstudio.orb.DemoActivity")); panel.addView(orb);
+                  Button capture=new Button(this); capture.setText("屏幕本地编码演练");
+                  capture.setOnClickListener(v->open("top.jianpushibie.hymnstudio.capture.CaptureDemoActivity")); panel.addView(capture);
+                  Button diagnostic=new Button(this); diagnostic.setText("共享停止核心（无媒体）");
+                  diagnostic.setOnClickListener(v->diagnose()); panel.addView(diagnostic);
+                  setContentView(panel);
+              }
+              private boolean reserve() {
+                  if(occupied.compareAndSet(false,true))return true;
+                  status.setText("本进程已选择演练，禁止切换或重叠启动。");return false;
+              }
+              private void open(String className) {
+                  if(!reserve())return;
+                  try {startActivity(new Intent().setClassName(getPackageName(),className));}
+                  catch(RuntimeException e){status.setText("启动失败，保留锁定；请停止应用进程。");}
+              }
+              private void diagnose() {
+                  if(!reserve())return;
+                  LocalEmergencyStop fence=null;
+                  try {
+                      fence=new LocalEmergencyStop(()->{},()->{},()->{});
+                      LocalEmergencyStop a=fence,b=fence;
+                      LocalEmergencyStop.Marker m=a.registerMarker(),n=b.registerMarker();
+                      boolean before=a==b&&m!=null&&n!=null&&a.pendingCount()==2;
+                      a.stop();
+                      boolean pass=before&&b.stopped()&&b.pendingCount()==0&&!b.claimMarker(n)&&b.registerMarker()==null;
+                      status.setText(pass?"同一停止核心的两个本地标记客户端已锁定；不涉及真实媒体。":"共享核心诊断失败，已锁定。");
+                  }catch(RuntimeException e){status.setText("诊断失败，已锁定。");}
+                  finally{if(fence!=null)fence.close();}
+              }
+          }
+          EOF
+          "$bt/aapt2" compile --dir android_local/orb/src/main/res -o merged/res.zip
+          cat > merged/stable-ids.txt <<'EOF'
+          top.jianpushibie.hymnstudio.hostpreview:drawable/emergency_orb = 0x7f08056a
+          top.jianpushibie.hymnstudio.hostpreview:drawable/ic_stop_notification = 0x7f08056b
+          top.jianpushibie.hymnstudio.hostpreview:drawable/$emergency_orb__0 = 0x7f08056c
+          EOF
+          "$bt/aapt2" link -I "$platform" --manifest merged/AndroidManifest.xml --stable-ids merged/stable-ids.txt --java generated --custom-package top.jianpushibie.hymnstudio.orb --min-sdk-version 34 --target-sdk-version 34 --version-code 1 --version-name 'r8-local-only' -o merged/resources.apk merged/res.zip
+          mapfile -d '' java_sources < <(find android_local/safety/src/main/java android_local/capture/src/main/java generated merged -name '*.java' -print0)
+          javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -d classes "${java_sources[@]}"
+          mapfile -d '' kotlin_sources < <(find android_local/orb/src/main/java -name '*.kt' -print0)
+          stdlib="$khome/lib/kotlin-stdlib.jar"
+          "$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$stdlib:classes" -d classes "${kotlin_sources[@]}"
+          jar cf merged/app.jar -C classes .
+          # Compile app classes only; stdlib is a compile-time dependency, never packaged.
+          "$bt/d8" --release --min-api 34 --lib "$platform" --classpath "$stdlib" --output dex merged/app.jar
+          python3 - <<'PY'
+          import struct,json,pathlib
+          prefix=("Lkotlin/","Lkotlinx/")
+          for p in sorted(pathlib.Path("dex").glob("classes*.dex")):
+              d=p.read_bytes()
+              u=lambda i:struct.unpack_from("<I",d,i)[0]
+              h=lambda i:struct.unpack_from("<H",d,i)[0]
+              so,to,po,fo,mo,co=[u(i) for i in (60,68,76,84,92,100)]
+              def st(i):
+                  o=u(so+4*i)
+                  while d[o]&128:o+=1
+                  o+=1
+                  return d[o:d.index(b"\0",o)].decode("utf-8","replace")
+              def typ(i):return st(u(to+4*i))
+              def proto(i):
+                  o=po+12*i; r=typ(u(o+4)); a=u(o+8)
+                  return "("+("".join(typ(h(a+4+2*j)) for j in range(u(a))) if a else "")+")"+r
+              defs=[typ(u(co+32*i)) for i in range(u(96))]
+              assert not any(x.startswith(prefix) for x in defs)
+              print("R9_DEFS "+json.dumps(defs,separators=(",",":")))
+              for i in range(u(88)):
+                  o=mo+8*i; owner=typ(h(o))
+                  if owner.startswith(prefix):print("R9_METHOD "+owner+" "+st(u(o+4))+proto(h(o+2)))
+              for i in range(u(80)):
+                  o=fo+8*i; owner=typ(h(o))
+                  if owner.startswith(prefix):print("R9_FIELD "+owner+" "+st(u(o+4))+":"+typ(h(o+2)))
+              for i in range(u(64)):
+                  t=typ(i)
+                  if t.startswith(prefix): print("R9_TYPE "+t)
+              print("R9_CANDIDATE_DEX_ONLY_OK",len(defs),len(d))
+          PY
+          echo R9_STATIC_ABI_INPUT_READY
+          # Retain the exact app-only DEX; this is not a production patch.
+          out="$RUNNER_TEMP/r8-output"
+          test -s dex/classes.dex
+          test "$(find dex -name 'classes*.dex' | wc -l)" -eq 1
+          cp dex/classes.dex "$out/candidate.dex"
+          # Isolated diagnostic with no permissions or runnable media components.
+          mkdir -p probe/classes probe/dex
+          cat > probe/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="top.jianpushibie.hymnstudio.hostpreview">
+            <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <application android:label="Local system cleanup test ONLY" android:allowBackup="false">
+              <activity android:name="top.jianpushibie.hymnstudio.diagnostic.LocalTestActivity" android:exported="false"/>
+            </application>
+            <instrumentation android:name="top.jianpushibie.hymnstudio.diagnostic.ResourceProbe" android:targetPackage="top.jianpushibie.hymnstudio.hostpreview" android:functionalTest="true"/>
+          </manifest>
+          EOF
+          cat > probe/ResourceProbe.java <<'EOF'
+          package top.jianpushibie.hymnstudio.diagnostic;
+          import android.app.Instrumentation;
+          import android.content.Context;
+          import android.content.res.Resources;
+          import android.graphics.drawable.Drawable;
+          import android.os.Bundle;
+          import java.lang.reflect.Field;
+          public final class ResourceProbe extends Instrumentation {
+            @Override public void onCreate(Bundle args) {super.onCreate(args);start();}
+            @Override public void onStart(){
+              Bundle result=new Bundle();
+              try {
+                Context c=getTargetContext();
+                ClassLoader loader=c.getClassLoader();
+                String[] names={"top.jianpushibie.hymnstudio.orb.DemoActivity","top.jianpushibie.hymnstudio.orb.AndroidEmergencyOrb","top.jianpushibie.hymnstudio.capture.CaptureDemoActivity","top.jianpushibie.hymnstudio.capture.LocalCaptureService","top.jianpushibie.hymnstudio.safety.LocalEmergencyStop","top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity","kotlin.enums.EnumEntriesKt","kotlin.jvm.internal.Intrinsics","kotlin.math.MathKt","kotlin.ranges.RangesKt"};
+                for(String n:names){Class<?> k=Class.forName(n,false,loader);if(!k.getName().equals(n))throw new AssertionError(n);}
+                Resources resources=c.getResources();
+                Class<?> draw=Class.forName("top.jianpushibie.hymnstudio.orb.R$drawable",false,loader);
+                for(String n:new String[]{"emergency_orb","ic_stop_notification"}){
+                  Field f=draw.getField(n); int compiled=f.getInt(null);
+                  int actual=resources.getIdentifier(n,"drawable",c.getPackageName());
+                  if(actual==0||actual!=compiled||!n.equals(resources.getResourceEntryName(actual)))throw new AssertionError("resource mismatch:"+n);
+                  Drawable d=resources.getDrawable(actual,null);
+                  if(d==null)throw new AssertionError(n);
+                  result.putString(n,Integer.toHexString(actual));
+                }
+                int gradient=resources.getIdentifier("$emergency_orb__0","drawable",c.getPackageName());
+                if(gradient!=0x7f08056c)throw new AssertionError("gradient ID mismatch");
+                try(android.content.res.XmlResourceParser x=resources.getXml(gradient)){if(x.next()==org.xmlpull.v1.XmlPullParser.END_DOCUMENT)throw new AssertionError("empty gradient");}
+                result.putString("gradient",Integer.toHexString(gradient));
+                final java.util.concurrent.atomic.AtomicReference<Throwable> stopError=new java.util.concurrent.atomic.AtomicReference<>();
+                runOnMainSync(new Runnable(){public void run(){try{StopRegression.run(c);}catch(Throwable t){stopError.set(t);}}});
+                if(stopError.get()!=null)throw new AssertionError(stopError.get());
+                result.putString("stop_regression","PASS_7_MODES_LOCAL_VIEW_ONLY");
+                top.jianpushibie.hymnstudio.capture.CleanupConfirmationTest.run();
+                result.putString("service_confirmation","PASS_PENDING_FAILED_TIMEOUT");
+                SystemCleanupTest.run(this,c);
+                result.putString("result","R15_R9_SERVICE_CONFIRMATION_OK");
+                result.putString("system_cleanup","PASS_3_SHARED_EMPTY_CODEC_STOP_PATHS");
+                result.putInt("loaded_classes",names.length);
+                finish(0,result);
+              } catch(Throwable t){result.putString("error",t.toString());finish(1,result);}
+            }
+          }
+          EOF
+          "$bt/aapt2" link -I "$platform" --manifest probe/AndroidManifest.xml --stable-ids merged/stable-ids.txt --min-sdk-version 34 --target-sdk-version 34 --version-code 1 --version-name 'r10-diagnostic-only' -o probe/resources.apk merged/res.zip
+          "$bt/aapt2" dump resources merged/resources.apk > "$out/r9-resource-ids.txt"
+          "$bt/aapt2" dump resources probe/resources.apk > "$out/r10-resource-ids.txt"
+          python3 - "$out" <<'PY'
+          import re,sys,pathlib,json
+          root=pathlib.Path(sys.argv[1])
+          names={"emergency_orb","ic_stop_notification","$emergency_orb__0"}
+          def ids(path):
+              s=path.read_text()
+              rows=re.findall(r"resource\s+(0x[0-9a-fA-F]+)\s+(?:[^\s:]+:)?drawable/([^\s]+)",s)
+              result={n:int(i,16) for i,n in rows if n in names}
+              assert set(result)==names,(path,rows)
+              return result
+          a=ids(root/"r9-resource-ids.txt"); b=ids(root/"r10-resource-ids.txt")
+          assert a==b=={"emergency_orb":0x7f08056a,"ic_stop_notification":0x7f08056b,"$emergency_orb__0":0x7f08056c},(a,b)
+          (root/"resource_mapping.json").write_text(json.dumps({n:hex(v) for n,v in a.items()},indent=2))
+          print("R10_RESOURCE_IDS_MATCH",a)
+          PY
+          cat > probe/StopRegression.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.diagnostic;
+          import android.content.Context;
+          import android.view.View;
+          import android.widget.FrameLayout;
+          import top.jianpushibie.hymnstudio.orb.*;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          final class StopRegression {
+            static void check(boolean v,String msg){if(!v)throw new AssertionError(msg);}
+            static final class Surface implements OrbSurface {
+              final LocalEmergencyStop fence;
+              final FrameLayout panel;
+              final View child;
+              final int mode;
+              OrbController orb;
+              boolean backup;
+              int attached,removed,removedBackup,health;
+              Surface(Context c,LocalEmergencyStop f,int m){fence=f;mode=m;panel=new FrameLayout(c);child=new View(c);}
+              public boolean attach(Point p){if(mode==0)orb.stop();panel.addView(child);attached++;return true;}
+              public boolean publishBackup(){if(mode==1)orb.stop();backup=true;return true;}
+              public boolean move(Point p){if(mode==2)orb.stop();child.setTranslationX(p.getX());return true;}
+              public boolean locallyHealthy(){if(++health>1){if(mode==3)fence.stop();if(mode==4)orb.stop();}return child.getParent()==panel;}
+              public void removeOrb(){removed++;panel.removeView(child);if(mode==5)orb.stop();}
+              public void removeBackup(){removedBackup++;backup=false;if(mode==6)throw new IllegalStateException("injected");}
+            }
+            static void run(Context c)throws Exception{
+              for(int mode=0;mode<7;mode++){
+                final java.util.concurrent.atomic.AtomicInteger count=new java.util.concurrent.atomic.AtomicInteger();
+                LocalEmergencyStop.Cleanup marker=new LocalEmergencyStop.Cleanup(){public void release(){count.incrementAndGet();}};
+                try(LocalEmergencyStop fence=new LocalEmergencyStop(marker,marker,marker)){
+                  Surface s=new Surface(c,fence,mode);
+                  OrbController o=new OrbController(fence,s,new OrbGeometry(50,10));s.orb=o;
+                  LocalEmergencyStop.Marker pending=fence.registerMarker();
+                  Bounds b=new Bounds(0,0,500,700);
+                  boolean shown=o.show(b),success;
+                  switch(mode){case 0:case 1:success=shown;break;case 2:success=o.moveTo(new Point(20,30),b);break;case 3:case 4:success=o.checkHealth();break;default:o.stop();success=false;}
+                  check(!success,"late success "+mode);
+                  check(fence.stopped()&&fence.pendingCount()==0&&!fence.claimMarker(pending),"fence "+mode);
+                  check(o.getState()==OrbController.State.STOPPED&&o.getPosition()==null,"terminal "+mode);
+                  check(s.panel.getChildCount()==0&&s.child.getParent()==null&&!s.backup,"local view cleanup "+mode);
+                  check(s.removed==1&&s.removedBackup==1&&o.getCleanupComplete(),"cleanup once "+mode);
+                  check(o.getCleanupFailed()==(mode==6),"failure latch "+mode);
+                  check(!o.show(b),"reopened "+mode);
+                  check(fence.awaitCleanup(2000)&&count.get()==3,"inert cleanup callbacks "+mode);
+                }
+              }
+            }
+          }
+          JAVA
+          cat > probe/LocalTestActivity.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.diagnostic;
+          public final class LocalTestActivity extends android.app.Activity {
+              @Override public void onCreate(android.os.Bundle b){
+                  super.onCreate(b);
+                  android.widget.TextView v=new android.widget.TextView(this);
+                  v.setText("Local-only cleanup test; no media or network.");
+                  setContentView(v);
+              }
+          }
+          JAVA
+          cat > probe/SystemCleanupTest.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.diagnostic;
+          import android.app.*;
+          import android.content.*;
+          import android.os.SystemClock;
+          import android.service.notification.StatusBarNotification;
+          import android.view.View;
+          import top.jianpushibie.hymnstudio.orb.AndroidEmergencyOrb;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          import java.lang.reflect.Field;
+          import java.util.concurrent.atomic.AtomicReference;
+          final class SystemCleanupTest {
+              static void require(boolean ok,String msg){if(!ok)throw new AssertionError(msg);}
+              interface Op {void run()throws Exception;}
+              static void main(Instrumentation i,Op op)throws Exception{
+                  AtomicReference<Throwable> error=new AtomicReference<>();
+                  i.runOnMainSync(()->{try{op.run();}catch(Throwable e){error.set(e);}});
+                  if(error.get()!=null)throw new AssertionError(error.get());
+              }
+              static Object field(Object o,String n)throws Exception{
+                  Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);return f.get(o);
+              }
+              // Test fixture only: unregistered service object, no capture lifecycle, no frames.
+              static final class EmptyCodec implements AutoCloseable {
+                  final android.os.HandlerThread worker=new android.os.HandlerThread("local-empty-codec");
+                  final android.os.Handler handler;
+                  final Class<?> owner;
+                  final Object instance;
+                  final java.lang.reflect.Method cleanup,confirm;
+                  final AtomicReference<android.media.MediaCodec> codec=new AtomicReference<>();
+                  final AtomicReference<android.view.Surface> surface=new AtomicReference<>();
+                  final java.util.concurrent.atomic.AtomicBoolean attempted=new java.util.concurrent.atomic.AtomicBoolean();
+                  final java.util.concurrent.atomic.AtomicBoolean released=new java.util.concurrent.atomic.AtomicBoolean();
+                  EmptyCodec()throws Exception {
+                      owner=Class.forName("top.jianpushibie.hymnstudio.capture.LocalCaptureService");
+                      instance=owner.getDeclaredConstructor().newInstance();
+                      cleanup=owner.getDeclaredMethod("cleanup");cleanup.setAccessible(true);
+                      Class<?> w=Class.forName("top.jianpushibie.hymnstudio.capture.WorkerExit");
+                      confirm=w.getDeclaredMethod("confirm",Thread.class,long.class);confirm.setAccessible(true);
+                      worker.start();handler=new android.os.Handler(worker.getLooper());
+                      try{
+                          set("work",handler);
+                          onWorker(()->{
+                              android.media.MediaCodec c=android.media.MediaCodec.createEncoderByType("video/avc");codec.set(c);set("codec",c);
+                              android.media.MediaFormat f=android.media.MediaFormat.createVideoFormat("video/avc",320,240);
+                              f.setInteger(android.media.MediaFormat.KEY_COLOR_FORMAT,android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                              f.setInteger(android.media.MediaFormat.KEY_BIT_RATE,256000);
+                              f.setInteger(android.media.MediaFormat.KEY_FRAME_RATE,15);
+                              f.setInteger(android.media.MediaFormat.KEY_I_FRAME_INTERVAL,1);
+                              c.configure(f,null,null,android.media.MediaCodec.CONFIGURE_FLAG_ENCODE);
+                              android.view.Surface s=c.createInputSurface();surface.set(s);set("surface",s);
+                              require(s.isValid(),"empty codec surface invalid");
+                              c.start();set("codecStarted",Boolean.TRUE);
+                          });
+                      }catch(Throwable e){
+                          try{close();}catch(Throwable ignored){}
+                          throw new AssertionError("fixture setup failed",e);
+                      }
+                  }
+                  void set(String name,Object value)throws Exception{
+                      Field f=owner.getDeclaredField(name);f.setAccessible(true);f.set(instance,value);
+                  }
+                  void onWorker(Op action)throws Exception{
+                      java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
+                      AtomicReference<Throwable> error=new AtomicReference<>();
+                      require(handler.post(()->{try{action.run();}catch(Throwable t){error.set(t);}finally{latch.countDown();}}),"worker rejected");
+                      require(latch.await(10,java.util.concurrent.TimeUnit.SECONDS),"worker timeout");
+                      if(error.get()!=null)throw new AssertionError(error.get());
+                  }
+                  public void close()throws Exception{
+                      if(!attempted.compareAndSet(false,true))return;
+                      try{
+                          onWorker(()->{
+                              require((Boolean)cleanup.invoke(instance),"candidate cleanup failure");
+                              require(field(instance,"codec")==null&&field(instance,"surface")==null&&!((Boolean)field(instance,"codecStarted")),"resource references remain");
+                              if(surface.get()!=null)require(!surface.get().isValid(),"surface remains valid");
+                              if(codec.get()!=null){
+                                  boolean invalid=false;try{codec.get().getOutputFormat();}catch(IllegalStateException expected){invalid=true;}
+                                  require(invalid,"released codec remains callable");
+                              }
+                              require((Boolean)cleanup.invoke(instance),"repeat cleanup failed");
+                          });
+                      }finally{
+                          worker.quitSafely();
+                          require((Boolean)confirm.invoke(null,worker,2000L),"worker exit unconfirmed");
+                      }
+                      released.set(true);
+                  }
+              }
+              static StatusBarNotification find(NotificationManager nm,String tag){
+                  for(StatusBarNotification n:nm.getActiveNotifications())
+                      if(n.getId()==803&&tag.equals(n.getTag()))return n;
+                  return null;
+              }
+              static void run(Instrumentation i,Context c)throws Exception{
+                  require(android.provider.Settings.canDrawOverlays(c),"isolated test appop missing");
+                  NotificationManager nm=c.getSystemService(NotificationManager.class);
+                  require(nm.areNotificationsEnabled(),"test notification permission missing");
+                  Activity a=i.startActivitySync(new Intent(c,LocalTestActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  try{
+                      for(int mode=0;mode<3;mode++){
+                          final int m=mode;
+                          AtomicReference<AndroidEmergencyOrb> orb=new AtomicReference<>();
+                          AtomicReference<View> view=new AtomicReference<>();
+                          AtomicReference<String> tag=new AtomicReference<>();
+                          java.util.concurrent.atomic.AtomicInteger callbacks=new java.util.concurrent.atomic.AtomicInteger();
+                          LocalEmergencyStop.Cleanup inert=()->callbacks.incrementAndGet();
+                          final java.util.concurrent.CountDownLatch hold=new java.util.concurrent.CountDownLatch(1);
+                          try(EmptyCodec media=new EmptyCodec();
+                              LocalEmergencyStop fence=new LocalEmergencyStop(inert,()->{media.close();if(m==0&&!hold.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("test barrier timeout");callbacks.incrementAndGet();},inert)){
+                              try{
+                                  main(i,()->{
+                                      AndroidEmergencyOrb o=new AndroidEmergencyOrb(a,fence);orb.set(o);
+                                      require(o.start(),"local start mode "+m);
+                                      view.set((View)field(o,"view"));tag.set((String)field(o,"tag"));
+                                  });
+                                  long until=SystemClock.elapsedRealtime()+3500;
+                                  java.util.concurrent.atomic.AtomicBoolean attached=new java.util.concurrent.atomic.AtomicBoolean();
+                                  while(SystemClock.elapsedRealtime()<until){
+                                      main(i,()->attached.set(view.get().isAttachedToWindow()&&view.get().isShown()));
+                                      if(attached.get()&&find(nm,tag.get())!=null)break;
+                                      SystemClock.sleep(50);
+                                  }
+                                  StatusBarNotification n=find(nm,tag.get());
+                                  require(attached.get()&&n!=null&&!fence.stopped()&&media.surface.get().isValid()&&media.worker.isAlive(),"live local window + notice + empty encoder mode "+m);
+                                  if(m==0)main(i,()->require(view.get().performClick(),"local click not handled"));
+                                  else if(m==1){require(n.getNotification().contentIntent!=null,"missing stop intent");n.getNotification().contentIntent.send();}
+                                  else orb.get().stop();
+                                  if(m==0){
+                                      try{
+                                          long end=SystemClock.elapsedRealtime()+2500;
+                                          java.util.concurrent.atomic.AtomicBoolean windowGone=new java.util.concurrent.atomic.AtomicBoolean();
+                                          while(SystemClock.elapsedRealtime()<end){
+                                              main(i,()->windowGone.set(!view.get().isAttachedToWindow()));
+                                              if(windowGone.get()&&find(nm,tag.get())==null)break;
+                                              SystemClock.sleep(50);
+                                          }
+                                          require(windowGone.get()&&find(nm,tag.get())==null,"local UI removal not observed");
+                                          main(i,()->require(!orb.get().canReplace()&&Boolean.TRUE.equals(field(orb.get(),"leaseHeld")),"lease released before callbacks"));
+                                          require(!fence.awaitCleanup(0),"unexpected cleanup completion");
+                                      }finally{hold.countDown();}
+                                  }else hold.countDown();
+                                  java.util.concurrent.atomic.AtomicBoolean clean=new java.util.concurrent.atomic.AtomicBoolean();
+                                  until=SystemClock.elapsedRealtime()+4000;
+                                  while(SystemClock.elapsedRealtime()<until){
+                                      main(i,()->clean.set(orb.get().canReplace()&&!view.get().isAttachedToWindow()));
+                                      if(clean.get()&&find(nm,tag.get())==null)break;
+                                      SystemClock.sleep(50);
+                                  }
+                                  require(fence.stopped()&&clean.get()&&find(nm,tag.get())==null,"system cleanup mode "+m);
+                                  require(fence.awaitCleanup(12000)&&callbacks.get()==3&&media.released.get()&&!media.worker.isAlive(),"shared cleanup mode "+m);
+                                  require(fence.registerMarker()==null,"fence reopened mode "+m);
+                                  main(i,()->orb.get().stop());
+                                  require(!AndroidEmergencyOrb.Companion.restartRequired(),"unexpected process lock mode "+m);
+                                  android.util.Log.i("R15Cleanup","PASS local stop path "+m);
+                              }finally{if(orb.get()!=null)main(i,()->orb.get().stop());}
+                          }
+                      }
+                  }finally{main(i,()->a.finish());}
+              }
+          }
+          JAVA
+          cat > probe/CleanupConfirmationTest.java <<'JAVA'
+          package top.jianpushibie.hymnstudio.capture;
+          import java.util.concurrent.*;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          public final class CleanupConfirmationTest {
+              static void check(boolean v,String why){if(!v)throw new AssertionError(why);}
+              public static void run()throws Exception {
+                  CleanupOutcome q=new CleanupOutcome();
+                  CountDownLatch pending=new CountDownLatch(1),hold=new CountDownLatch(1);
+                  try(LocalEmergencyStop f=new LocalEmergencyStop(()->{},()->{check(q.begin(),"begin");check(q.finish(true),"release");pending.countDown();check(hold.await(4,TimeUnit.SECONDS),"hold timeout");},()->{})){
+                      f.stop();check(pending.await(2,TimeUnit.SECONDS),"pending");
+                      try{check(q.observe(f,1)==CleanupOutcome.State.RELEASED&&!q.terminal(),"premature completion");}
+                      finally{hold.countDown();}
+                      check(f.awaitCleanup(2000),"finish");check(q.observe(f,2)==CleanupOutcome.State.SUCCEEDED,"confirmation");
+                  }finally{hold.countDown();}
+                  try(LocalEmergencyStop f=new LocalEmergencyStop(()->{throw new IllegalStateException("injected");},()->{},()->{})){
+                      CleanupOutcome x=new CleanupOutcome();check(x.begin()&&x.finish(true),"fixture");
+                      f.stop();check(!f.awaitCleanup(2000),"failure not detected");
+                      check(x.observe(f,2)==CleanupOutcome.State.FAILED,"failure not locked");
+                  }
+                  try(LocalEmergencyStop f=new LocalEmergencyStop(()->{},()->{},()->{})){
+                      CleanupOutcome x=new CleanupOutcome();check(x.begin(),"fixture");f.stop();
+                      check(x.observe(f,8000)==CleanupOutcome.State.FAILED&&!x.finish(true),"late completion accepted");
+                      check(f.awaitCleanup(2000)&&x.observe(f,8001)==CleanupOutcome.State.FAILED,"late unlock");
+                  }
+              }
+          }
+          JAVA
+          javac -encoding UTF-8 --release 8 -classpath "$platform:classes:$stdlib" -d probe/classes probe/ResourceProbe.java probe/StopRegression.java probe/LocalTestActivity.java probe/SystemCleanupTest.java probe/CleanupConfirmationTest.java
+          jar cf probe/probe.jar -C probe/classes .
+          "$bt/d8" --release --min-api 34 --lib "$platform" --classpath merged/app.jar --output probe/dex probe/probe.jar "$stdlib"
+          test "$(find probe/dex -name 'classes*.dex' | wc -l)" -eq 1
+          cp dex/classes.dex probe/dex/classes2.dex
+          cp probe/resources.apk probe/unaligned.apk
+          (cd probe/dex && zip -q -0 ../unaligned.apk classes*.dex)
+          "$bt/zipalign" -f 4 probe/unaligned.apk probe/aligned.apk
+          keytool -genkeypair -keystore probe/ephemeral.jks -storepass android -keypass android -alias diagnostic -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Offline Diagnostic' >/dev/null 2>&1
+          "$bt/apksigner" sign --ks probe/ephemeral.jks --ks-pass pass:android --key-pass pass:android --out "$out/diagnostic.TESTONLY.apk" probe/aligned.apk
+          "$bt/apksigner" verify "$out/diagnostic.TESTONLY.apk"
+          "$bt/aapt2" dump badging "$out/diagnostic.TESTONLY.apk" > "$out/diagnostic.badging.txt"
+          "$bt/aapt2" dump xmltree "$out/diagnostic.TESTONLY.apk" --file AndroidManifest.xml > "$out/diagnostic.manifest.txt"
+          python3 - "$out" <<'PY'
+          import re,sys,pathlib
+          root=pathlib.Path(sys.argv[1])
+          b=(root/"diagnostic.badging.txt").read_text()
+          perms=set(re.findall(r"uses-permission: name='([^']+)'",b))
+          assert perms=={"android.permission.SYSTEM_ALERT_WINDOW","android.permission.POST_NOTIFICATIONS"},perms
+          m=(root/"diagnostic.manifest.txt").read_text()
+          assert not re.search(r"E: (service|receiver|provider)(?: |$)",m,re.M)
+          assert len(re.findall(r"E: activity(?: |$)",m,re.M))==1
+          assert "top.jianpushibie.hymnstudio.diagnostic.LocalTestActivity" in m
+          print("R15_LOCAL_TEST_MANIFEST_OK")
+          PY
+          sha256sum "$out/candidate.dex"
+          python3 - "$out" <<'PY'
+          import pathlib,sys,zipfile,hashlib
+          root=pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root/"diagnostic.TESTONLY.apk") as z:
+              assert z.testzip() is None
+              assert z.read("classes2.dex")== (root/"candidate.dex").read_bytes()
+          print("R10_EXACT_CANDIDATE_IN_DIAGNOSTIC_OK")
+          PY
+          cd "$out"
+          sha256sum candidate.dex diagnostic.TESTONLY.apk resource_mapping.json > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          # AAPT2 may omit redundant version-qualified paths at minSdk 34.
+          python3 - "$out/diagnostic.TESTONLY.apk" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              paths=[n for n in z.namelist() if n.startswith("res/drawable") and n.endswith("/emergency_orb.xml")]
+              assert paths, "missing orb XML"
+              open("orb-paths.txt","w").write("\n".join(paths)+"\n")
+          PY
+          found=0
+          while IFS= read -r p; do
+            "$bt/aapt2" dump xmltree "$out/diagnostic.TESTONLY.apk" --file "$p" > orb-xml.txt
+            if grep -iF '0x7f08056c' orb-xml.txt; then found=1; fi
+          done < orb-paths.txt
+          test "$found" -eq 1
+          echo R13_BUILD_COMPLETE
+      - name: Run isolated shared resource stop regression on Android 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 600 /dev/kvm
+          # Do not assume a hosted runner has the emulator executable installed.
+          command -v sdkmanager
+          command -v avdmanager
+          if [[ ! -x "$sdk/emulator/emulator" || ! -x "$sdk/platform-tools/adb" ]]; then
+            timeout 300 sdkmanager --install 'emulator' 'platform-tools' > "$RUNNER_TEMP/emulator-sdk.log" 2>&1 || { tail -80 "$RUNNER_TEMP/emulator-sdk.log"; exit 7; }
+          fi
+          test -x "$sdk/emulator/emulator"
+          test -x "$sdk/platform-tools/adb"
+          hash -r
+          command -v emulator
+          command -v adb
+          # Install host runtime dependencies even with audio disabled.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libegl1 libdbus-1-3 libfontconfig1 libasound2t64 libtcmalloc-minimal4
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          # The SDK launcher sets its own bundled library search path.
+          # A bare ldd of QEMU falsely marks bundled Qt / emulator libraries missing.
+          sdk_libs="$sdk/emulator/lib64:$sdk/emulator/lib64/qt/lib:$sdk/emulator/lib64/gles_swiftshader:$sdk/emulator/lib64/vulkan"
+          LD_LIBRARY_PATH="$sdk_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu" | tee "$RUNNER_TEMP/qemu-ldd.log"
+          if grep -F 'not found' "$RUNNER_TEMP/qemu-ldd.log"; then
+            echo R10_QEMU_LDD_WARNING_USE_SDK_LAUNCHER
+          fi
+          # Do not export LD_LIBRARY_PATH globally; use the official launcher as the actual preflight.
+          emulator -version
+          emulator -accel-check
+          image='system-images;android-36;google_apis;x86_64'
+          if [[ ! -f "$sdk/system-images/android-36/google_apis/x86_64/system.img" ]]; then
+            timeout 300 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
+          fi
+          # Use the same explicit AVD directory for avdmanager and emulator.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/r10-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name r10retry --package "$image" --path "$ANDROID_AVD_HOME/r10retry.avd"
+          find "$ANDROID_USER_HOME" -maxdepth 3 -type f -print
+          test -s "$ANDROID_AVD_HOME/r10retry.avd/config.ini"
+          # Some SDK versions place the index in a different user directory.
+          # Recreate only the index for this isolated test AVD if necessary.
+          if [[ ! -s "$ANDROID_AVD_HOME/r10retry.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/r10retry.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/r10retry.avd" > "$ANDROID_AVD_HOME/r10retry.ini"
+          fi
+          cat "$ANDROID_AVD_HOME/r10retry.ini"
+          emulator -list-avds | tee "$RUNNER_TEMP/avds.log"
+          grep -Fx r10retry "$RUNNER_TEMP/avds.log"
+          adb start-server
+          log="$RUNNER_TEMP/emulator.log"
+          emulator -avd r10retry -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            rc=$?
+            echo "R10_RUNTIME_RETRY_EXIT=$rc"
+            adb devices -l || true
+            tail -100 "$log" || true
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            kill "$pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo R10_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
+            if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] || { echo R10_ADB_NOT_READY; exit 5; }
+          for i in $(seq 1 90); do
+            [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { echo R10_ANDROID_BOOT_TIMEOUT; exit 6; }
+          adb -s emulator-5554 shell getprop ro.build.version.sdk
+          adb -s emulator-5554 install "$RUNNER_TEMP/r8-output/diagnostic.TESTONLY.apk"
+          # These two grants apply ONLY to the isolated disposable CI test package.
+          pkg=top.jianpushibie.hymnstudio.hostpreview
+          adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+          adb -s emulator-5554 shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          timeout 120 adb -s emulator-5554 shell am instrument -w -r top.jianpushibie.hymnstudio.hostpreview/top.jianpushibie.hymnstudio.diagnostic.ResourceProbe | tee "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: result=R15_R9_SERVICE_CONFIRMATION_OK' "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: loaded_classes=10' "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: gradient=7f08056c' "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: stop_regression=PASS_7_MODES_LOCAL_VIEW_ONLY' "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: system_cleanup=PASS_3_SHARED_EMPTY_CODEC_STOP_PATHS' "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: service_confirmation=PASS_PENDING_FAILED_TIMEOUT' "$RUNNER_TEMP/r8-output/instrument.log"
+          adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW default
+          adb -s emulator-5554 shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 uninstall "$pkg"
+          echo R15_R9_SERVICE_CONFIRMATION_OK_NO_CAPTURE
+      - name: Retain logs only; never publish the permission-bearing test APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R15_R9_COMPLETION_EVIDENCE
+          path: |
+            ${{ runner.temp }}/r8-output/instrument.log
+            ${{ runner.temp }}/r8-output/diagnostic.manifest.txt
+            ${{ runner.temp }}/r8-output/resource_mapping.json
+            ${{ runner.temp }}/r8-output/SHA256SUMS.txt
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Retain exact tested local-only candidate as unpublished draft, no APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r8-output"
+          sha256sum candidate.dex > candidate.SHA256.txt
+          tag="task20-r15-r9-local-candidate-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "R15 R9 local stop confirmation candidate TEST ONLY" --notes "Safety-only local stop confirmation; no permission-bearing APK, no remote session, no production host acceptance." candidate.dex candidate.SHA256.txt instrument.log
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name==\"$tag\") | {id,draft,html_url,assets:[.assets[]|{id,name,size,digest}]}"
