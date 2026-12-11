@@ -688,7 +688,7 @@ jobs:
           grep -F 'INSTRUMENTATION_RESULT: loaded_classes=10' "$RUNNER_TEMP/r8-output/instrument.log"
           grep -F 'INSTRUMENTATION_RESULT: gradient=7f08056c' "$RUNNER_TEMP/r8-output/instrument.log"
           grep -F 'INSTRUMENTATION_RESULT: stop_regression=PASS_7_MODES_LOCAL_VIEW_ONLY' "$RUNNER_TEMP/r8-output/instrument.log"
-          grep -F 'INSTRUMENTATION_RESULT: system_cleanup=PASS_3_LOCAL_STOP_PATHS' "$RUNNER_TEMP/r8-output/instrument.log"
+          grep -F 'INSTRUMENTATION_RESULT: system_cleanup=PASS_3_SHARED_EMPTY_CODEC_STOP_PATHS' "$RUNNER_TEMP/r8-output/instrument.log"
           adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW default
           adb -s emulator-5554 shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
           adb -s emulator-5554 uninstall "$pkg"
