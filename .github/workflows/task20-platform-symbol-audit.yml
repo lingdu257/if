@@ -1,0 +1,151 @@
+name: Task20 frozen candidate Android SDK symbol audit
+on:
+  push:
+    paths:
+      - '.github/workflows/task20-platform-symbol-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Obtain frozen candidate and API 36 SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/platform-audit"
+          cd "$RUNNER_TEMP/platform-audit"
+          gh api repos/lingdu257/if/releases/478048380 --jq '.draft' | grep -Fx true
+          gh api -H 'Accept: application/octet-stream' repos/lingdu257/if/releases/assets/864991004 > candidate.dex
+          printf '%s  %s\n' bb41ca790e6e933e89b47a8e8f4c57840b718f01cd409bcc46e3ab1cf9653e86 candidate.dex | sha256sum -c -
+          if [[ ! -s "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            timeout 300 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36'
+          fi
+          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+      - name: Read-only class and member declaration audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/platform-audit"
+          cat > audit.py <<'PY'
+          import struct,zipfile,hashlib,json,sys
+          from collections import Counter
+          from pathlib import Path
+          from functools import lru_cache
+          d=Path("candidate.dex").read_bytes()
+          assert hashlib.sha256(d).hexdigest()=="bb41ca790e6e933e89b47a8e8f4c57840b718f01cd409bcc46e3ab1cf9653e86"
+          u=lambda p:struct.unpack_from("<I",d,p)[0]
+          h=lambda p:struct.unpack_from("<H",d,p)[0]
+          def leb(p):
+              v=0
+              for s in range(0,35,7):
+                  b=d[p];p+=1;v|=(b&127)<<s
+                  if not b&128:return v,p
+              raise ValueError("uleb")
+          @lru_cache(None)
+          def st(i):
+              _,p=leb(u(u(60)+4*i));return d[p:d.index(b"\0",p)].decode("utf-8","replace")
+          @lru_cache(None)
+          def ty(i):return st(u(u(68)+4*i))
+          def ts(p):return [ty(h(p+4+2*i)) for i in range(u(p))] if p else []
+          def member(k,i):
+              p=u(92 if k=="method" else 84)+8*i
+              if k=="method":
+                  q=u(76)+12*h(p+2);sig="("+"".join(ts(u(q+8)))+")"+ty(u(q+4))
+              else:sig=ty(h(p+2))
+              return ty(h(p)),st(u(p+4)),sig
+          candidate={}
+          for i in range(u(96)):
+              p=u(100)+32*i;ci,_,sup,it,_,_,data,_=struct.unpack_from("<8I",d,p)
+              row={"parents":([ty(sup)] if sup!=0xffffffff else [])+ts(it),"field":set(),"method":set()}
+              if data:
+                  counts=[]
+                  for _ in range(4):n,data=leb(data);counts.append(n)
+                  for j,n in enumerate(counts):
+                      idx=0;k="field" if j<2 else "method"
+                      for _ in range(n):
+                          delta,data=leb(data);idx+=delta;_,data=leb(data)
+                          if k=="method":_,data=leb(data)
+                          _,name,sig=member(k,idx);row[k].add((name,sig))
+              candidate[ty(ci)]=row
+          assert len(candidate)==86
+          jar=sys.argv[1]
+          sdk={}
+          def parse(b):
+              assert b[:4]==b"\xca\xfe\xba\xbe"
+              p=8
+              def take(n):
+                  nonlocal p
+                  v=b[p:p+n];p+=n;assert len(v)==n;return v
+              def n2():return int.from_bytes(take(2),"big")
+              def n4():return int.from_bytes(take(4),"big")
+              count=n2();cp=[None]*count;i=1
+              while i<count:
+                  tag=take(1)[0]
+                  if tag==1:cp[i]=take(n2()).decode("utf-8","replace")
+                  elif tag in (7,8,16,19,20):cp[i]=n2()
+                  elif tag in (3,4,9,10,11,12,17,18):take(4)
+                  elif tag in (5,6):take(8);i+=1
+                  elif tag==15:take(3)
+                  else:raise ValueError("unknown constant pool tag "+str(tag))
+                  i+=1
+              def cl(i):return "L"+cp[cp[i]]+";"
+              n2();own=cl(n2());sup=n2()
+              row={"parents":([cl(sup)] if sup else [])+[cl(n2()) for _ in range(n2())]}
+              for kind in ("field","method"):
+                  row[kind]=set()
+                  for _ in range(n2()):
+                      n2();name=cp[n2()];sig=cp[n2()];row[kind].add((name,sig))
+                      for _ in range(n2()):n2();take(n4())
+              return own,row
+          with zipfile.ZipFile(jar) as z:
+              for name in z.namelist():
+                  if name.endswith(".class") and not name.endswith("module-info.class"):
+                      own,row=parse(z.read(name));sdk[own]=row
+          assert "Landroid/app/Activity;" in sdk
+          platform=lambda o:o.startswith(("Landroid/","Ljava/","Ljavax/","Ldalvik/","Lorg/xmlpull/","Lorg/w3c/","Lorg/xml/","Lsun/","Ljdk/"))
+          def resolve(o,k,key,seen=None):
+              seen=set() if seen is None else seen
+              if o in seen:return None,False
+              seen.add(o)
+              if o.startswith("["):
+                  if k=="method" and key==("clone","()Ljava/lang/Object;"):return "VM_ARRAY_CLONE",True
+                  return resolve("Ljava/lang/Object;",k,key,seen)
+              row=candidate.get(o) or sdk.get(o)
+              if row is None:return None,platform(o)
+              if key in row[k]:return o,o in sdk
+              if k=="method" and key[0] in ("<init>","<clinit>"):return None,o in sdk
+              reached=o in sdk
+              for parent in row["parents"]:
+                  found,ext=resolve(parent,k,key,seen);reached|=ext
+                  if found:return found,reached
+              return None,reached
+          refs=[]
+          for k,count in (("method",u(88)),("field",u(80))):
+              for i in range(count):
+                  o,n,s=member(k,i)
+                  found,ext=resolve(o,k,(n,s))
+                  if platform(o) or o.startswith("[") or (o in candidate and ext):
+                      refs.append(dict(kind=k,owner=o,name=n,signature=s,declared_in=found,result="resolved_sdk" if found else "not_in_sdk_stub"))
+          types=[]
+          for o in sorted({ty(i).lstrip("[") for i in range(u(64))}):
+              if platform(o):types.append(dict(type=o,result="resolved_sdk" if o in sdk else "not_in_sdk_stub"))
+          report={"candidate_sha256":hashlib.sha256(d).hexdigest(),"sdk_jar_sha256":hashlib.sha256(Path(jar).read_bytes()).hexdigest(),"api":36,"sdk_class_count":len(sdk),"member_counts":dict(Counter(r["result"] for r in refs)),"type_counts":dict(Counter(r["result"] for r in types)),"members":refs,"types":types,"scope":"SDK declaration audit only; no runtime access, invocation, initialization, permissions, APK or release acceptance. Missing SDK stubs are unresolved, not necessarily defects."}
+          Path("platform-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({k:v for k,v in report.items() if k not in ("members","types")},indent=2))
+          print("PLATFORM_AUDIT_REPORT_WRITTEN")
+          PY
+          python3 audit.py "$ANDROID_HOME/platforms/android-36/android.jar"
+      - name: Preserve report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Task20_PLATFORM_DECLARATION_AUDIT
+          path: |
+            ${{ runner.temp }}/platform-audit/audit.py
+            ${{ runner.temp }}/platform-audit/platform-report.json
+          if-no-files-found: error
+          retention-days: 7
