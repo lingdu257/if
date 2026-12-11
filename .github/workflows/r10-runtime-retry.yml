@@ -63,8 +63,21 @@ jobs:
           if [[ ! -f "$sdk/system-images/android-34/google_apis/x86_64/system.img" ]]; then
             timeout 180 sdkmanager "$image" > "$RUNNER_TEMP/sdk.log" 2>&1 || { tail -50 "$RUNNER_TEMP/sdk.log"; exit 3; }
           fi
-          printf 'no\n' | avdmanager create avd --force --name r10retry --package "$image"
-          emulator -list-avds
+          # Use the same explicit AVD directory for avdmanager and emulator.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/r10-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name r10retry --package "$image" --path "$ANDROID_AVD_HOME/r10retry.avd"
+          find "$ANDROID_USER_HOME" -maxdepth 3 -type f -print
+          test -s "$ANDROID_AVD_HOME/r10retry.avd/config.ini"
+          # Some SDK versions place the index in a different user directory.
+          # Recreate only the index for this isolated test AVD if necessary.
+          if [[ ! -s "$ANDROID_AVD_HOME/r10retry.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/r10retry.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME/r10retry.avd" > "$ANDROID_AVD_HOME/r10retry.ini"
+          fi
+          cat "$ANDROID_AVD_HOME/r10retry.ini"
+          emulator -list-avds | tee "$RUNNER_TEMP/avds.log"
+          grep -Fx r10retry "$RUNNER_TEMP/avds.log"
           adb start-server
           log="$RUNNER_TEMP/emulator.log"
           emulator -avd r10retry -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
