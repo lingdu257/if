@@ -98,7 +98,7 @@ jobs:
                   try {surface.removeOrb()}catch(e:Exception){cleanupFailed=true}
                   try {surface.removeBackup()}catch(e:Exception){cleanupFailed=true}
                   cleanupComplete=true
-              }'''.replace("\n    ","\n")+s[end:]
+              }'''+s[end:]
           p.write_text(s)
           assert digest(p)=="9be9be9bbb79964cf8705d3a147b24b012d88c0279ac3c3313e049e39eb55ab2",digest(p)
           p=root/"AndroidEmergencyOrb.kt"
