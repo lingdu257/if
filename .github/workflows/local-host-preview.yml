@@ -1,0 +1,210 @@
+name: R8 same-process offline host preview
+on:
+  push:
+    paths:
+      - '.github/workflows/local-host-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  host-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build single offline diagnostic host from exact archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          bt="$sdk/build-tools/34.0.0"
+          platform="$sdk/platforms/android-34/android.jar"
+          lambda="$bt/core-lambda-stubs.jar"
+          test -s "$platform"; test -s "$lambda"
+          grep -Fx 'AndroidVersion.ApiLevel=34' "$sdk/platforms/android-34/source.properties"
+          grep -Fx 'Pkg.Revision=34.0.0' "$bt/source.properties"
+          mkdir -p "$RUNNER_TEMP/r8-tool" "$RUNNER_TEMP/r8-input" "$RUNNER_TEMP/r8-output"
+          cd "$RUNNER_TEMP/r8-tool"
+          curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 240 --retry 1 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.25/kotlin-compiler-1.9.25.zip
+          printf '%s  %s\n' 6ab72d6144e71cbbc380b770c2ad380972548c63ab6ed4c79f11c88f2967332e compiler.zip | sha256sum -c -
+          unzip -q compiler.zip
+          khome="$PWD/kotlinc"
+          "$khome/bin/kotlinc" -version 2>&1 | tee kotlin-version.log
+          grep -E 'kotlinc-jvm 1\.9\.25([[:space:]]|$)' kotlin-version.log
+          cd "$RUNNER_TEMP/r8-input"
+          git init
+          git -c protocol.file.allow=never fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          printf '%s  %s\n' 1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5 task20-r4-local-preview.zip | sha256sum -c -
+          mkdir source
+          unzip -q task20-r4-local-preview.zip -d source
+          cd source
+          sha256sum -c SHA256SUMS.txt
+          mkdir -p merged generated classes dex
+          # Create a new manifest; never edit or reuse the production manifest.
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          from pathlib import Path
+          ns="http://schemas.android.com/apk/res/android"
+          E.register_namespace("android",ns)
+          a=lambda key:"{"+ns+"}"+key
+          pkg="top.jianpushibie.hymnstudio.hostpreview"
+          base=Path("android_local")
+          orb=E.parse(base/"orb/src/main/AndroidManifest.xml").getroot()
+          cap=E.parse(base/"capture/src/main/AndroidManifest.xml").getroot()
+          root=E.Element("manifest",{"package":pkg})
+          allowed={"android.permission.SYSTEM_ALERT_WINDOW","android.permission.POST_NOTIFICATIONS","android.permission.FOREGROUND_SERVICE","android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"}
+          p={x.get(a("name")) for m in (orb,cap) for x in m.findall("uses-permission") if x.get(a("name")).startswith("android.permission.")}
+          assert p==allowed
+          for name in sorted(p): E.SubElement(root,"uses-permission",{a("name"):name})
+          local=pkg+".permission.LOCAL_STOP"
+          E.SubElement(root,"permission",{a("name"):local,a("protectionLevel"):"signature"})
+          E.SubElement(root,"uses-permission",{a("name"):local})
+          app=E.SubElement(root,"application",{a("label"):"Hymn 本地联合演练",a("allowBackup"):"false",a("theme"):"@android:style/Theme.Material.Light.NoActionBar"})
+          for mod,m in (("orb",orb),("capture",cap)):
+              for c in m.find("application"):
+                  assert c.tag in ("activity","service")
+                  name=c.get(a("name"))
+                  if name.startswith("."): name="top.jianpushibie.hymnstudio."+mod+name
+                  c.set(a("name"),name)
+                  c.set(a("exported"),"false")
+                  assert c.get(a("process")) is None
+                  for f in list(c):
+                      assert f.tag=="intent-filter"
+                      c.remove(f)
+                  app.append(c)
+          entry=E.SubElement(app,"activity",{a("name"):"top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity",a("exported"):"true"})
+          f=E.SubElement(entry,"intent-filter")
+          E.SubElement(f,"action",{a("name"):"android.intent.action.MAIN"})
+          E.SubElement(f,"category",{a("name"):"android.intent.category.LAUNCHER"})
+          E.ElementTree(root).write("merged/AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
+          assert len(app.findall("activity"))==3 and len(app.findall("service"))==1
+          print("R8_MANIFEST_MERGE_OK")
+          PY
+          cat > merged/HostPreviewActivity.java <<'EOF'
+          package top.jianpushibie.hymnstudio.hostpreview;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.widget.*;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
+          /**
+           * Local-only integration harness. One exercise choice per process.
+           * No network, remote input, audio or actual session grant.
+           * A process restart is required to switch modes.
+           */
+          public final class HostPreviewActivity extends Activity {
+              private static final AtomicBoolean occupied = new AtomicBoolean(false);
+              private TextView status;
+              @Override public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout panel=new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(24,32,24,24);
+                  status=new TextView(this);
+                  status.setText("本地联合演练：每次进程只允许选择一种演练。无联网、无远控。切换请退出并停止应用进程。");
+                  panel.addView(status);
+                  Button orb=new Button(this); orb.setText("安全球本地演练");
+                  orb.setOnClickListener(v->open("top.jianpushibie.hymnstudio.orb.DemoActivity")); panel.addView(orb);
+                  Button capture=new Button(this); capture.setText("屏幕本地编码演练");
+                  capture.setOnClickListener(v->open("top.jianpushibie.hymnstudio.capture.CaptureDemoActivity")); panel.addView(capture);
+                  Button diagnostic=new Button(this); diagnostic.setText("共享停止核心（无媒体）");
+                  diagnostic.setOnClickListener(v->diagnose()); panel.addView(diagnostic);
+                  setContentView(panel);
+              }
+              private boolean reserve() {
+                  if(occupied.compareAndSet(false,true))return true;
+                  status.setText("本进程已选择演练，禁止切换或重叠启动。");return false;
+              }
+              private void open(String className) {
+                  if(!reserve())return;
+                  try {startActivity(new Intent().setClassName(getPackageName(),className));}
+                  catch(RuntimeException e){status.setText("启动失败，保留锁定；请停止应用进程。");}
+              }
+              private void diagnose() {
+                  if(!reserve())return;
+                  LocalEmergencyStop fence=null;
+                  try {
+                      fence=new LocalEmergencyStop(()->{},()->{},()->{});
+                      LocalEmergencyStop a=fence,b=fence;
+                      LocalEmergencyStop.Marker m=a.registerMarker(),n=b.registerMarker();
+                      boolean before=a==b&&m!=null&&n!=null&&a.pendingCount()==2;
+                      a.stop();
+                      boolean pass=before&&b.stopped()&&b.pendingCount()==0&&!b.claimMarker(n)&&b.registerMarker()==null;
+                      status.setText(pass?"同一停止核心的两个本地标记客户端已锁定；不涉及真实媒体。":"共享核心诊断失败，已锁定。");
+                  }catch(RuntimeException e){status.setText("诊断失败，已锁定。");}
+                  finally{if(fence!=null)fence.close();}
+              }
+          }
+          EOF
+          "$bt/aapt2" compile --dir android_local/orb/src/main/res -o merged/res.zip
+          "$bt/aapt2" link -I "$platform" --manifest merged/AndroidManifest.xml --java generated --custom-package top.jianpushibie.hymnstudio.orb --min-sdk-version 34 --target-sdk-version 34 --version-code 1 --version-name 'r8-local-only' -o merged/resources.apk merged/res.zip
+          mapfile -d '' java_sources < <(find android_local/safety/src/main/java android_local/capture/src/main/java generated merged -name '*.java' -print0)
+          javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -d classes "${java_sources[@]}"
+          mapfile -d '' kotlin_sources < <(find android_local/orb/src/main/java -name '*.kt' -print0)
+          stdlib="$khome/lib/kotlin-stdlib.jar"
+          "$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$stdlib:classes" -d classes "${kotlin_sources[@]}"
+          jar cf merged/app.jar -C classes .
+          "$bt/d8" --release --min-api 34 --lib "$platform" --output dex merged/app.jar "$stdlib"
+          out="$RUNNER_TEMP/r8-output"
+          cp merged/resources.apk merged/unaligned.apk
+          (cd dex && zip -q -0 ../merged/unaligned.apk classes*.dex)
+          "$bt/zipalign" -f 4 merged/unaligned.apk "$out/hostpreview.UNSIGNED.apk"
+          "$bt/zipalign" -c 4 "$out/hostpreview.UNSIGNED.apk"
+          "$bt/aapt2" dump badging "$out/hostpreview.UNSIGNED.apk" > "$out/hostpreview.badging.txt"
+          "$bt/aapt2" dump xmltree "$out/hostpreview.UNSIGNED.apk" --file AndroidManifest.xml > "$out/hostpreview.manifest.txt"
+          "$bt/aapt2" dump resources "$out/hostpreview.UNSIGNED.apk" > "$out/hostpreview.resources.txt"
+          python3 - "$out" <<'PY'
+          import sys,zipfile,struct,pathlib,json,re
+          out=pathlib.Path(sys.argv[1])
+          b=(out/"hostpreview.badging.txt").read_text()
+          assert "package: name='top.jianpushibie.hymnstudio.hostpreview'" in b
+          assert "targetSdkVersion:'34'" in b and "sdkVersion:'34'" in b
+          assert "android.permission.INTERNET" not in b and "android.permission.RECORD_AUDIO" not in b
+          classes=[]
+          with zipfile.ZipFile(out/"hostpreview.UNSIGNED.apk") as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              assert {"AndroidManifest.xml","resources.arsc","classes.dex"}<=set(z.namelist())
+              assert not any(n.startswith("lib/") for n in z.namelist())
+              for n in z.namelist():
+                  if not re.fullmatch(r"classes(?:[0-9]+)?\.dex",n): continue
+                  d=z.read(n)
+                  u=lambda i:struct.unpack_from("<I",d,i)[0]
+                  so,to,cn,co=[u(i) for i in (60,68,96,100)]
+                  def st(i):
+                      o=u(so+4*i)
+                      while d[o]&128:o+=1
+                      o+=1
+                      return d[o:d.index(b"\0",o)].decode("ascii","replace")
+                  classes.extend(st(u(to+4*u(co+32*i))) for i in range(cn))
+          assert len(classes)==len(set(classes))
+          pre="Ltop/jianpushibie/hymnstudio/"
+          expected=["safety/LocalEmergencyStop;","orb/DemoActivity;","orb/AndroidEmergencyOrb;","orb/R$drawable;","capture/CaptureDemoActivity;","capture/LocalCaptureService;","hostpreview/HostPreviewActivity;"]
+          for c in expected:assert classes.count(pre+c)==1,c
+          res=(out/"hostpreview.resources.txt").read_text()
+          assert "drawable/emergency_orb" in res and "drawable/ic_stop_notification" in res
+          report={"defined_classes":len(classes),"duplicate_classes":0,"core_class_count":classes.count(pre+"safety/LocalEmergencyStop;"),"hymn_classes":[x for x in classes if x.startswith(pre)],"kotlin_classes":sum(x.startswith("Lkotlin/") for x in classes),"runtime_tested":False}
+          (out/"class_inventory.json").write_text(json.dumps(report,indent=2))
+          print("R8_SINGLE_DEX_RESOURCE_CHECK_OK",report["defined_classes"],report["core_class_count"],report["kotlin_classes"])
+          PY
+          cp merged/AndroidManifest.xml merged/HostPreviewActivity.java "$out/"
+          cd "$out"
+          sha256sum hostpreview.UNSIGNED.apk > APK_SHA256SUMS.txt
+          sha256sum -c APK_SHA256SUMS.txt
+          ls -l hostpreview.UNSIGNED.apk
+          echo R8_OFFLINE_HOST_COMPILE_OK
+      - name: Save verified local-only host preview to unpublished draft
+        if: ${{ github.repository == 'lingdu257/if' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r8-output"
+          sha256sum -c APK_SHA256SUMS.txt
+          test "$(stat -c%s hostpreview.UNSIGNED.apk)" -lt 6000000
+          tag="task20-r8-local-host-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf 'commit=%s\nrun=%s\nsource_sha256=1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD_ID.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "R8 offline local host preview" --notes "Unpublished unsigned offline diagnostic. Not V52; no remote control or OTA; not runtime tested." hostpreview.UNSIGNED.apk APK_SHA256SUMS.txt hostpreview.badging.txt hostpreview.manifest.txt hostpreview.resources.txt class_inventory.json AndroidManifest.xml HostPreviewActivity.java BUILD_ID.txt
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,url,assets --jq '{isDraft,url,assets:[.assets[]|{name,size}]}'
+          echo R8_DRAFT_SAVED
