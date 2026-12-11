@@ -1,0 +1,94 @@
+name: R5 isolated native preview build
+on:
+  push:
+    paths:
+      - '.github/workflows/native-preview-build.yml'
+      - 'task20-r4-local-preview.zip'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify exact Kotlin and compile generic offline Kotlin Android probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          bt="$sdk/build-tools/34.0.0"
+          platform="$sdk/platforms/android-34/android.jar"
+          test -s "$platform"
+          grep -Fx 'AndroidVersion.ApiLevel=34' "$sdk/platforms/android-34/source.properties"
+          grep -Fx 'Pkg.Revision=34.0.0' "$bt/source.properties"
+          for tool in aapt2 d8 zipalign; do test -x "$bt/$tool"; done
+          mkdir -p "$RUNNER_TEMP/r5-kotlin"
+          cd "$RUNNER_TEMP/r5-kotlin"
+          curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 240 --retry 1 -o compiler.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.25/kotlin-compiler-1.9.25.zip
+          printf '%s  %s\n' 6ab72d6144e71cbbc380b770c2ad380972548c63ab6ed4c79f11c88f2967332e compiler.zip | sha256sum -c -
+          unzip -q compiler.zip
+          khome="$PWD/kotlinc"
+          "$khome/bin/kotlinc" -version 2>&1 | tee kotlin-version.log
+          grep -E 'kotlinc-jvm 1\.9\.25([[:space:]]|$)' kotlin-version.log
+          printf '%s\n' "$khome/bin" >> "$GITHUB_PATH"
+          mkdir -p res/values generated classes dex
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.kotlinsdkprobe">
+            <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
+            <application android:allowBackup="false" android:label="@string/app_name">
+              <activity android:name=".ProbeActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          printf '<resources><string name="app_name">Kotlin SDK Probe</string></resources>\n' > res/values/strings.xml
+          cat > ProbeActivity.kt <<'EOF'
+          package org.example.kotlinsdkprobe
+          class ProbeActivity : android.app.Activity() {
+              override fun onCreate(state: android.os.Bundle?) {
+                  super.onCreate(state)
+                  setContentView(android.widget.TextView(this).apply { text = "Offline Kotlin SDK probe" })
+              }
+          }
+          EOF
+          "$bt/aapt2" compile --dir res -o res.zip
+          "$bt/aapt2" link -I "$platform" --manifest AndroidManifest.xml --java generated -o resources.apk res.zip
+          javac -source 8 -target 8 -bootclasspath "$platform" -d classes generated/org/example/kotlinsdkprobe/R.java
+          "$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$khome/lib/kotlin-stdlib.jar:classes" -d classes ProbeActivity.kt
+          jar cf probe.jar -C classes .
+          "$bt/d8" --release --min-api 30 --lib "$platform" --output dex probe.jar "$khome/lib/kotlin-stdlib.jar"
+          cp resources.apk probe-unaligned.apk
+          (cd dex && zip -q -0 ../probe-unaligned.apk classes*.dex)
+          "$bt/zipalign" -f 4 probe-unaligned.apk probe.apk
+          "$bt/zipalign" -c 4 probe.apk
+          "$bt/aapt2" dump badging probe.apk > badging.txt
+          grep -F "package: name='org.example.kotlinsdkprobe'" badging.txt
+          unzip -tq probe.apk
+          sha256sum probe.apk
+          echo R5_KOTLIN_ANDROID_COMPILE_OK
+      - name: Build only the exact R4 local-only source archive if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/r5-input"
+          cd "$RUNNER_TEMP/r5-input"
+          git -c protocol.file.allow=never fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          if [[ ! -f task20-r4-local-preview.zip ]]; then
+            echo R5_PROJECT_SOURCE_NOT_UPLOADED
+            exit 0
+          fi
+          printf '%s  %s\n' 1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5 task20-r4-local-preview.zip | sha256sum -c -
+          mkdir "$RUNNER_TEMP/r5-source"
+          unzip -q task20-r4-local-preview.zip -d "$RUNNER_TEMP/r5-source"
+          cd "$RUNNER_TEMP/r5-source"
+          sha256sum -c SHA256SUMS.txt
+          bash tools/build_sdk_direct.sh "$RUNNER_TEMP/r5-output"
+          cd "$RUNNER_TEMP/r5-output"
+          sha256sum -c APK_SHA256SUMS.txt
+          ls -l orb.UNSIGNED.apk capture.UNSIGNED.apk
+          cat orb.badging.txt capture.badging.txt
+          echo R5_EXACT_LOCAL_PREVIEWS_COMPILED
+          echo 'No production app, signing key, deployment or artifact-storage action is included.'
