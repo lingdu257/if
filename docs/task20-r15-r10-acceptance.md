@@ -29,3 +29,13 @@ This is evidence of class loading from the pinned merged host archive with no ca
 - Remaining seven types classified by inspecting exact DEX annotation directories: EnclosingClass, EnclosingMethod, InnerClass, MemberClasses, Signature, SourceDebugExtension, Throws. All seven found with system annotation visibility 2; none appear in ordinary class/member declaration signatures. 90 unique annotation items in total.
 - Scope: declaration and annotation metadata audit only, not exhaustive instruction-level verification or runtime invocation proof. No unresolved ordinary platform declaration types among these seven.
 - Static declaration phase closed for unchanged hashes. Do not rerun these checks without a candidate or SDK change. Production host lifecycle, consent/revocation, existing V52 regression, performance, signing, and OTA gates remain open. No production modifications or activation.
+
+## V52 business candidate delivery (2026-12-12)
+The independently repaired V52 business candidate and R10 native diagnostic candidate are distinct frozen baselines, not an integrated application.
+- Full business source: 954663 bytes, SHA-256 a0d7c0027283f48faa43f1231a1e3f98027ed7b34ccb5d03005edc5178f58ef6.
+- AutoX project ZIP: 3274119 bytes, SHA-256 0425724b658c5c0c25f59fbd185e101d82edf2edbedf08f1dbdbaf9a980e35f8.
+- Unsigned business APK: 69587976 bytes, SHA-256 8e1581aa1aa33dbc4ca2386f9bacf628a17c8a4e150fd45b41bb6f16beaf2fe4.
+- Local JS signing tool: 8435 bytes, SHA-256 586b726c6a598a2398795bb750a4c8963a7743d58ecef39eb2b51d96b90d0ca4.
+- Verification JSON: 1104 bytes, SHA-256 3f78ff380601daf5f16f346f655027caf3abeb3a4668e0956592651ec4ccc315.
+All five private cloud delivery copies matched the local file SHA-256 in metadata readback. No private cloud URLs or signing material are published here. No build was triggered intentionally, no production channel changed.
+Historical Task18 and Task19 reports explicitly retain incomplete safety/lifecycle and full-device regression gates. The Task06 R3 full host and Task19 R12/Task20 R1 source archive bytes were not recovered in the present inventory. Do not substitute the business-only source for that historical integrated candidate. Task20 remains open; no production signature, installation, remote session, or OTA acceptance.
