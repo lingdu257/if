@@ -61,7 +61,8 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          p=Path("$RUNNER_TEMP/task20-r15-r11/android_local/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt")
+          import os
+          p=Path(os.environ["RUNNER_TEMP"])/"task20-r15-r11/android_local/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt"
           s=p.read_text()
           old='catch(e:Exception){fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}'
           new='catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONSTRUCTOR_FAILED",e);fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}'
