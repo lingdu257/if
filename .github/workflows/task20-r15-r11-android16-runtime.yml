@@ -108,7 +108,7 @@ jobs:
           nodes=[n for n in root.iter('node') if n.attrib.get('text')=='允许显示悬浮窗']
           if not nodes: raise SystemExit('OVERLAY_PERMISSION_BUTTON_NOT_FOUND')
           b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-          open('/tmp/task20-overlay-settings-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          open('/tmp/task20-overlay-settings-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('OVERLAY_PERMISSION_BUTTON_FOUND',b)
           PY
           read -r px py < /tmp/task20-overlay-settings-tap.txt
@@ -133,10 +133,10 @@ jobs:
           if n.attrib.get('checked','false').lower()!='true':
               b=n.attrib.get('bounds','')
               x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-              open('/tmp/task20-overlay-switch-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+              open('/tmp/task20-overlay-switch-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
               print('OVERLAY_SETTINGS_SWITCH_TAP_REQUIRED',b,n.attrib)
           else:
-              open('/tmp/task20-overlay-switch-tap.txt','w').write('0 0\\n')
+              open('/tmp/task20-overlay-switch-tap.txt','w').write('0 0\n')
               print('OVERLAY_SETTINGS_ALREADY_ENABLED')
           PY
           read -r tx ty < /tmp/task20-overlay-switch-tap.txt
@@ -156,7 +156,7 @@ jobs:
           nodes=[n for n in root.iter('node') if n.attrib.get('text')=='开始本地演练']
           if not nodes: raise SystemExit('ORB_START_BUTTON_NOT_FOUND')
           b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-          open('/tmp/task20-orb-start.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          open('/tmp/task20-orb-start.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('ORB_START_BUTTON_FOUND',b)
           PY
           read -r ox oy < /tmp/task20-orb-start.txt
@@ -189,7 +189,7 @@ jobs:
               w,h=map(int,m.groups());scale=int(d.group(1))/160;size_px=round(56*scale);margin_px=round(12*scale)
               x=w-margin_px-size_px//2;y=h//3+size_px//2
               print('ORB_ACCESSIBILITY_NODE_MISSING_USING_VERIFIED_INITIAL_GEOMETRY',w,h,scale,x,y)
-          open('/tmp/task20-orb-stop.txt','w').write(f'{x} {y}\\n')
+          open('/tmp/task20-orb-stop.txt','w').write(f'{x} {y}\n')
           print('EMERGENCY_ORB_TAP_TARGET',x,y)
           PY
           read -r sx sy < /tmp/task20-orb-stop.txt
@@ -224,7 +224,7 @@ jobs:
           nodes=[n for n in root.iter('node') if n.attrib.get('text')=='申请系统屏幕共享授权']
           if not nodes: raise SystemExit('CAPTURE_CONSENT_BUTTON_NOT_FOUND')
           b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-          open('/tmp/task20-capture-consent-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          open('/tmp/task20-capture-consent-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('CAPTURE_CONSENT_BUTTON_FOUND',b)
           PY
           read -r cx cy < /tmp/task20-capture-consent-tap.txt
