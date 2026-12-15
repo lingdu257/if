@@ -1,0 +1,284 @@
+name: Task20 R15 R11 Android build and API 36 local QA
+on:
+  push:
+    branches:
+      - task20-runner-probe-20261215
+    paths:
+      - '.github/workflows/task20-r15-r11-android-build.yml'
+      - 'task20/r15-r11/r15-r11-android.patch.xz.b64'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout Task20 public build branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install pinned Android 34 build packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0' 'platform-tools'
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Reconstruct exact R15 R11 source from pinned R4 base and verified patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' '1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5' 'task20-r4-local-preview.zip' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/task20-r15-r11"
+          base="$RUNNER_TEMP/task20-r15-r11"
+          unzip -q task20-r4-local-preview.zip -d "$base"
+          base64 --decode task20/r15-r11/r15-r11-android.patch.xz.b64 > "$RUNNER_TEMP/r15-r11.patch.xz"
+          printf '%s  %s\n' '3e1b15144ef0c2c724a15ee5a892e21458a9fe380d32a369f8f5b68f2da1ef80' "$RUNNER_TEMP/r15-r11.patch.xz" | sha256sum -c -
+          xz --decompress --stdout "$RUNNER_TEMP/r15-r11.patch.xz" > "$RUNNER_TEMP/r15-r11.patch"
+          printf '%s  %s\n' '61b5fdf0fb65564119aed9fbc450eccea0dc63fd72c6ce4f83411a8b16fa814d' "$RUNNER_TEMP/r15-r11.patch" | sha256sum -c -
+          cd "$base"
+          patch --batch --forward -p1 < "$RUNNER_TEMP/r15-r11.patch"
+          test -s android_local/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java
+          test -s android_local/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
+          test -s android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java
+          test -s host_integration/AndroidManifest.additions.xml
+          echo R15_R11_SOURCE_RECONSTRUCTION_OK
+      - name: Strict Android toolchain preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          gradle --version | tee "$RUNNER_TEMP/gradle-version.txt"
+          grep -Fx 'Gradle 8.7' "$RUNNER_TEMP/gradle-version.txt"
+          test -s "$ANDROID_HOME/platforms/android-34/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/d8"
+          echo R15_R11_ANDROID_TOOLCHAIN_PREFLIGHT_OK
+      - name: Build safety library, reusable orb, capture app and orb preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/task20-r15-r11/android_local"
+          gradle --no-daemon --stacktrace :safety:jar :orb:assembleDebug :orb-preview:assembleDebug :capture:assembleDebug
+      - name: Verify Android outputs, package identity and signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/task20-r15-r11/android_local"
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          mkdir -p "$RUNNER_TEMP/task20-r15-r11-output"
+          test -s "$root/safety/build/libs/safety.jar"
+          test -s "$root/orb/build/outputs/aar/orb-debug.aar"
+          cp "$root/orb-preview/build/outputs/apk/debug/orb-preview-debug.apk" "$RUNNER_TEMP/task20-r15-r11-output/orb-preview-debug.apk"
+          cp "$root/capture/build/outputs/apk/debug/capture-debug.apk" "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk"
+          "$bt/apksigner" verify --verbose "$RUNNER_TEMP/task20-r15-r11-output/orb-preview-debug.apk"
+          "$bt/apksigner" verify --verbose "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk"
+          "$bt/aapt2" dump badging "$RUNNER_TEMP/task20-r15-r11-output/orb-preview-debug.apk" > "$RUNNER_TEMP/task20-r15-r11-output/orb-preview.badging.txt"
+          "$bt/aapt2" dump badging "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk" > "$RUNNER_TEMP/task20-r15-r11-output/capture.badging.txt"
+          grep -F "package: name='top.jianpushibie.hymnstudio.orbpreview'" "$RUNNER_TEMP/task20-r15-r11-output/orb-preview.badging.txt"
+          grep -F "package: name='top.jianpushibie.hymnstudio.capturepreview'" "$RUNNER_TEMP/task20-r15-r11-output/capture.badging.txt"
+          "$bt/aapt2" dump xmltree "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/task20-r15-r11-output/capture.manifest.txt"
+          grep -F 'top.jianpushibie.hymnstudio.capture.LocalCaptureService' "$RUNNER_TEMP/task20-r15-r11-output/capture.manifest.txt"
+          sha256sum "$RUNNER_TEMP/task20-r15-r11-output/"*.apk "$root/orb/build/outputs/aar/orb-debug.aar" | tee "$RUNNER_TEMP/task20-r15-r11-output/SHA256SUMS.txt"
+          echo R15_R11_ANDROID_BUILD_AND_APKSIGNER_OK
+      - name: Upload local-only QA build outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Task20-R15-R11-Android-QA
+          path: ${{ runner.temp }}/task20-r15-r11-output/
+          if-no-files-found: error
+          retention-days: 7
+
+  android-16-runtime-smoke:
+    needs: android-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Set up Android SDK and API 36 system image
+        uses: android-actions/setup-android@v3
+      - name: Install Android 16 emulator packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-36' 'system-images;android-36;google_apis;x86_64' 'emulator' 'platform-tools'
+      - name: Download local-only QA APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: Task20-R15-R11-Android-QA
+          path: ${{ runner.temp }}/task20-r15-r11-qa
+      - name: Boot Android 16 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 600 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libegl1 libdbus-1-3 libfontconfig1 libasound2t64 libtcmalloc-minimal4
+          emulator -version
+          emulator -accel-check
+          export ANDROID_USER_HOME="$RUNNER_TEMP/task20-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-36;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --force --name task20r15r11 --package "$image" --path "$ANDROID_AVD_HOME/task20r15r11.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/task20r15r11.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/task20r15r11.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/task20r15r11.avd" > "$ANDROID_AVD_HOME/task20r15r11.ini"
+          fi
+          adb start-server
+          log="$RUNNER_TEMP/task20-emulator.log"
+          emulator -avd task20r15r11 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            rc=$?
+            echo "TASK20_ANDROID16_EMULATOR_EXIT=$rc"
+            adb devices -l || true
+            tail -80 "$log" || true
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            kill "$pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo TASK20_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
+            if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] || { echo TASK20_ADB_NOT_READY; exit 5; }
+          for i in $(seq 1 90); do
+            [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { echo TASK20_ANDROID16_BOOT_TIMEOUT; exit 6; }
+          adb -s emulator-5554 shell getprop ro.build.version.sdk | tee "$RUNNER_TEMP/task20-android-sdk.txt"
+          grep -Fx 36 "$RUNNER_TEMP/task20-android-sdk.txt"
+      - name: Exercise local orb show and emergency stop on Android 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/orb-preview-debug.apk"
+          pkg='top.jianpushibie.hymnstudio.orbpreview'
+          adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+          adb -s emulator-5554 shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell am start -W -n "$pkg/top.jianpushibie.hymnstudio.orb.DemoActivity"
+          sleep 2
+          adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-ui.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-orb-ui.xml "$RUNNER_TEMP/task20-orb-ui.xml"
+          python3 - "$RUNNER_TEMP/task20-orb-ui.xml" <<'PY'
+          import sys,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='开始本地演练']
+          if not nodes: raise SystemExit('ORB_START_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds']
+          import re
+          x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-orb-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}')
+          print('ORB_START_BUTTON_FOUND',b)
+          PY
+          read -r x y < /tmp/task20-orb-tap.txt
+          adb -s emulator-5554 shell input tap "$x" "$y"
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows.txt"
+            grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows.txt" && break
+            sleep 1
+          done
+          grep -F 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows.txt"
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-notifications.txt"
+          grep -F 'Hymn Studio 紧急断开' "$RUNNER_TEMP/task20-notifications.txt"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-visible.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-orb-visible.xml "$RUNNER_TEMP/task20-orb-visible.xml"
+          python3 - "$RUNNER_TEMP/task20-orb-visible.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if '紧急断开' in n.attrib.get('content-desc','')]
+          if not nodes: raise SystemExit('EMERGENCY_ORB_ACCESSIBILITY_NODE_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-orb-stop-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}')
+          print('EMERGENCY_ORB_ACCESSIBILITY_NODE_FOUND',b)
+          PY
+          read -r sx sy < /tmp/task20-orb-stop-tap.txt
+          adb -s emulator-5554 shell input tap "$sx" "$sy"
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows-after-stop.txt"
+            if ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-after-stop.txt"; then break; fi
+            sleep 1
+          done
+          if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-after-stop.txt"; then echo ORB_WINDOW_NOT_REMOVED; exit 1; fi
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-notifications-after-stop.txt"
+          if grep -Fq 'Hymn Studio 紧急断开' "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then echo ORB_STOP_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          echo TASK20_R15_R11_ORB_RUNTIME_STOP_OK
+      - name: Exercise capture consent cancellation without starting capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/capture-debug.apk"
+          pkg='top.jianpushibie.hymnstudio.capturepreview'
+          adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+          adb -s emulator-5554 shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell am start -W -n "$pkg/top.jianpushibie.hymnstudio.capture.CaptureDemoActivity"
+          sleep 2
+          adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-before.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-capture-before.xml "$RUNNER_TEMP/task20-capture-before.xml"
+          grep -F '系统授权每次都需要' "$RUNNER_TEMP/task20-capture-before.xml"
+          python3 - "$RUNNER_TEMP/task20-capture-before.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='申请系统屏幕共享授权']
+          if not nodes: raise SystemExit('CAPTURE_CONSENT_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-capture-consent-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}')
+          print('CAPTURE_CONSENT_BUTTON_FOUND',b)
+          PY
+          read -r cx cy < /tmp/task20-capture-consent-tap.txt
+          adb -s emulator-5554 shell input tap "$cx" "$cy"
+          sleep 3
+          adb -s emulator-5554 shell dumpsys activity activities > "$RUNNER_TEMP/task20-consent-activity.txt"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/task20-consent-dialog.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-consent-dialog.xml "$RUNNER_TEMP/task20-consent-dialog.xml"
+          if grep -Fq '申请系统屏幕共享授权' "$RUNNER_TEMP/task20-consent-dialog.xml"; then echo SYSTEM_CONSENT_DIALOG_NOT_OPENED; exit 1; fi
+          grep -Ei 'permissioncontroller|screen.?capture|mediaprojection' "$RUNNER_TEMP/task20-consent-activity.txt" || true
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 2
+          adb -s emulator-5554 shell dumpsys activity services "$pkg" > "$RUNNER_TEMP/task20-capture-services.txt"
+          if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-capture-services.txt"; then echo CAPTURE_SERVICE_STARTED_WITHOUT_CONSENT; exit 1; fi
+          echo TASK20_R15_R11_CAPTURE_CONSENT_CANCEL_FAIL_CLOSED_OK
+      - name: Check Android runtime logs and retain QA evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb -s emulator-5554 logcat -d -s AndroidRuntime:E > "$RUNNER_TEMP/task20-android-runtime-errors.txt" || true
+          if grep -Fq 'FATAL EXCEPTION' "$RUNNER_TEMP/task20-android-runtime-errors.txt"; then cat "$RUNNER_TEMP/task20-android-runtime-errors.txt"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/task20-r15-r11-runtime-evidence"
+          cp "$RUNNER_TEMP/task20-android-sdk.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-emulator.log" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-orb-ui.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-orb-visible.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-capture-before.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-consent-dialog.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-android-runtime-errors.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-windows-after-stop.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-notifications-after-stop.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-capture-services.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+      - name: Upload Android 16 runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Task20-R15-R11-Android16-Runtime-Evidence
+          path: ${{ runner.temp }}/task20-r15-r11-runtime-evidence/
+          if-no-files-found: warn
+          retention-days: 7
