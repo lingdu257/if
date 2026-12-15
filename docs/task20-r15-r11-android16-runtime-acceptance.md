@@ -19,6 +19,7 @@
 - `TYPE_APPLICATION_OVERLAY` emergency orb window created and reported as shown by WindowManager.
 - Backup notification published.
 - Emergency orb tap removed the overlay window.
+- The active overlay is marked `FLAG_SECURE`; Android screenshot evidence therefore masks its view area as a black rectangle. WindowManager confirms the overlay is present, and the post-stop screenshot confirms that the masked area disappears. This is the intended screenshot-protection behavior, not a black drawable.
 - Notification cancellation confirmed from app-side state: `present=false`, `outcome=CONFIRMED`, `ORB_STOP_FINISHED success=true safe=true`.
 - Notification assertion checks the active `NotificationRecord`, not the persistent notification-channel label.
 - Capture preview reached the Android MediaProjection consent UI.
