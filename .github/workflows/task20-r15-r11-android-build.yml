@@ -60,8 +60,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import os
           from pathlib import Path
-          p=Path("$RUNNER_TEMP/task20-r15-r11/android_local/settings.gradle.kts")
+          p=Path(os.environ["RUNNER_TEMP"])/"task20-r15-r11/android_local/settings.gradle.kts"
           s=p.read_text()
           mirror='maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
           s=s.replace('repositories { google(); mavenCentral(); gradlePluginPortal() }',f'repositories {{ google(); {mirror}; mavenCentral(); gradlePluginPortal() }}')
