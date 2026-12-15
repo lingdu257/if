@@ -397,7 +397,7 @@ jobs:
           nodes=[n for n in root.iter('node') if n.attrib.get('resource-id')=='com.android.systemui:id/screen_share_mode_options' and n.attrib.get('clickable')=='true']
           if not nodes: raise SystemExit('POSITIVE_SCREEN_SHARE_MODE_SELECTOR_NOT_FOUND')
           b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-          open('/tmp/task20-positive-mode-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          open('/tmp/task20-positive-mode-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('POSITIVE_SCREEN_SHARE_MODE_SELECTOR_FOUND',b)
           PY
           read -r mx my < /tmp/task20-positive-mode-tap.txt
@@ -415,7 +415,7 @@ jobs:
               print([(n.attrib.get('text'),n.attrib.get('class'),n.attrib.get('clickable'),n.attrib.get('bounds')) for n in root.iter('node') if n.attrib.get('text')])
               raise SystemExit('POSITIVE_ENTIRE_SCREEN_OPTION_NOT_FOUND')
           b=options[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-          open('/tmp/task20-positive-entire-screen-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          open('/tmp/task20-positive-entire-screen-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('POSITIVE_ENTIRE_SCREEN_OPTION_FOUND',b,options[0].attrib.get('text'))
           PY
           read -r ex ey < /tmp/task20-positive-entire-screen-tap.txt
@@ -433,7 +433,7 @@ jobs:
               print([(n.attrib.get('text'),n.attrib.get('class'),n.attrib.get('clickable'),n.attrib.get('bounds')) for n in root.iter('node') if n.attrib.get('text')])
               raise SystemExit('POSITIVE_FULL_SCREEN_SHARE_CONFIRM_BUTTON_NOT_FOUND')
           b=buttons[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
-          open('/tmp/task20-positive-full-confirm-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          open('/tmp/task20-positive-full-confirm-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('POSITIVE_FULL_SCREEN_SHARE_CONFIRM_BUTTON_FOUND',b,buttons[0].attrib.get('text'))
           PY
           read -r fx fy < /tmp/task20-positive-full-confirm-tap.txt
