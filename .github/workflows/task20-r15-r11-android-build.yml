@@ -62,13 +62,45 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import os
-          p=Path(os.environ["RUNNER_TEMP"])/"task20-r15-r11/android_local/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt"
-          s=p.read_text()
-          old='catch(e:Exception){fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}'
-          new='catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONSTRUCTOR_FAILED",e);fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}'
-          if s.count(old)!=1: raise SystemExit("DEMO_ACTIVITY_CATCH_ANCHOR_MISMATCH")
-          p.write_text(s.replace(old,new))
-          print("TASK20_ORB_CONSTRUCTOR_EXCEPTION_LOGGING_ENABLED")
+          root=Path(os.environ["RUNNER_TEMP"])/"task20-r15-r11/android_local"
+          def edit(rel, changes):
+              p=root/rel
+              s=p.read_text()
+              for old,new,label in changes:
+                  if s.count(old)!=1: raise SystemExit(f"{label}_ANCHOR_MISMATCH count={s.count(old)}")
+                  s=s.replace(old,new,1)
+              p.write_text(s)
+          edit("orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt",[
+              ('try{val next=AndroidEmergencyOrb(this,fence);orb=next;if(!next.start())Toast.makeText(this,"安全入口不可用，已停止演练",Toast.LENGTH_LONG).show()}',
+               'try{val next=AndroidEmergencyOrb(this,fence);orb=next;val started=next.start();if(!started){android.util.Log.e("Task20OrbDiag","ORB_START_RETURNED_FALSE overlay="+Settings.canDrawOverlays(this));Toast.makeText(this,"安全入口不可用，已停止演练",Toast.LENGTH_LONG).show()}',
+               "DEMO_ACTIVITY_START_RESULT"),
+              ('catch(e:Exception){fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}',
+               'catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONSTRUCTOR_FAILED",e);fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}',
+               "DEMO_ACTIVITY_CATCH")
+          ])
+          edit("orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt",[
+              ('if(restartRequired()||fence.stopped()||!processLease.acquire(ownerToken)){stop();return false}',
+               'if(restartRequired()){android.util.Log.e("Task20OrbDiag","ORB_START_BLOCKED_RESTART_REQUIRED");stop();return false}\n        if(fence.stopped()){android.util.Log.e("Task20OrbDiag","ORB_START_BLOCKED_FENCE_STOPPED");stop();return false}\n        if(!processLease.acquire(ownerToken)){android.util.Log.e("Task20OrbDiag","ORB_START_BLOCKED_PROCESS_LEASE");stop();return false}',
+               "ORB_START_GUARDS"),
+              ('if(!controller.show(b)){stop();false}\n            else if(!dispatch.submit{handler.postDelayed(watchdog,500L)}){stop();false}',
+               'if(!controller.show(b)){android.util.Log.e("Task20OrbDiag","ORB_CONTROLLER_SHOW_RETURNED_FALSE overlay="+Settings.canDrawOverlays(app)+" notifications="+nm.areNotificationsEnabled()+" registered="+registered+" posted="+posted+" channelImportance="+(nm.getNotificationChannel(channel)?.importance));stop();false}\n            else if(!dispatch.submit{handler.postDelayed(watchdog,500L)}){android.util.Log.e("Task20OrbDiag","ORB_WATCHDOG_POST_REJECTED");stop();false}',
+               "ORB_SHOW_RESULT"),
+              ('} catch(e:Exception){stop();false}',
+               '} catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_START_EXCEPTION",e);stop();false}',
+               "ORB_START_CATCH"),
+              ('if(!Settings.canDrawOverlays(app))return false',
+               'if(!Settings.canDrawOverlays(app)){android.util.Log.e("Task20OrbDiag","OVERLAY_PERMISSION_CHECK_FALSE");return false}',
+               "ORB_ATTACH_PERMISSION"),
+              ('if(!nm.areNotificationsEnabled())return false',
+               'if(!nm.areNotificationsEnabled()){android.util.Log.e("Task20OrbDiag","NOTIFICATIONS_DISABLED");return false}',
+               "ORB_NOTIFICATION_PERMISSION")
+          ])
+          edit("orb/src/main/java/top/jianpushibie/hymnstudio/orb/OrbModel.kt",[
+              ('}catch(e:Exception){stop();false}\n        }\n    }\n    fun moveTo',
+               '}catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONTROLLER_SHOW_EXCEPTION",e);stop();false}\n        }\n    }\n    fun moveTo',
+               "ORB_CONTROLLER_SHOW_CATCH")
+          ])
+          print("TASK20_ORB_START_AND_SURFACE_DIAGNOSTICS_ENABLED")
           PY
       - name: Preserve exact reconstructed R15 R11 source for code-level diagnosis
         shell: bash
@@ -239,6 +271,8 @@ jobs:
           adb -s emulator-5554 shell input tap "$x" "$y"
           sleep 2
           timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$diag" 2>&1 || true
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-after-start.png
+          adb -s emulator-5554 pull /sdcard/task20-after-start.png "$RUNNER_TEMP/task20-after-start.png"
           for i in $(seq 1 20); do
             adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows.txt"
             grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows.txt" && break
@@ -317,6 +351,7 @@ jobs:
             if grep -Fq 'FATAL EXCEPTION' "$diag"; then exit 1; fi
           fi
           cp "$RUNNER_TEMP/task20-android-sdk.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-after-start.png" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-emulator.log" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-orb-ui.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-orb-visible.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
