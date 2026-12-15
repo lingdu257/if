@@ -145,7 +145,7 @@ jobs:
           python3 - "$RUNNER_TEMP/task20-overlay-detail.xml" <<'PY'
           import sys,re,xml.etree.ElementTree as ET
           root=ET.parse(sys.argv[1]).getroot()
-          nodes=[n for n in root.iter('node') if 'Switch' in n.attrib.get('class','') and n.attrib.get('checkable')=='true']
+          nodes=[n for n in root.iter('node') if n.attrib.get('checkable')=='true' and n.attrib.get('clickable')=='true']
           if not nodes:
               print(open(sys.argv[1],encoding='utf-8').read())
               raise SystemExit('OVERLAY_APP_DETAIL_SWITCH_NOT_FOUND')
