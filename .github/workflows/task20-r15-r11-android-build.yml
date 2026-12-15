@@ -55,6 +55,22 @@ jobs:
           test -s android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java
           test -s host_integration/AndroidManifest.additions.xml
           echo R15_R11_SOURCE_RECONSTRUCTION_OK
+      - name: Preserve exact reconstructed R15 R11 source for code-level diagnosis
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/task20-r15-r11/android_local"
+          out="$RUNNER_TEMP/task20-r15-r11-output/source"
+          mkdir -p "$out/orb" "$out/safety" "$out/orb-preview" "$out/capture" "$out/host-integration"
+          cp -R "$root/orb/src/." "$out/orb/"
+          cp -R "$root/safety/src/." "$out/safety/"
+          cp -R "$root/orb-preview/src/." "$out/orb-preview/"
+          cp -R "$root/capture/src/." "$out/capture/"
+          cp -R "$RUNNER_TEMP/task20-r15-r11/host_integration/." "$out/host-integration/" 2>/dev/null || true
+          cp "$root/settings.gradle.kts" "$root/build.gradle.kts" "$root/gradle.properties" "$out/" 2>/dev/null || true
+          find "$out" -type f -print | sort
+          test -s "$out/orb-preview"
+          echo TASK20_R15_R11_EXACT_SOURCE_SNAPSHOT_READY
       - name: Add Google-hosted Maven Central fallback for hosted-runner rate limits
         shell: bash
         run: |
