@@ -1,0 +1,20 @@
+name: Task20 public runner availability probe
+on:
+  push:
+    branches:
+      - task20-runner-probe-20261215
+    paths:
+      - '.github/workflows/task20-runner-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Confirm hosted runner allocation
+        run: |
+          set -euo pipefail
+          echo TASK20_PUBLIC_RUNNER_ALLOCATED
+          java -version
+          python3 --version
