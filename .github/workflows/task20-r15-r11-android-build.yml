@@ -47,7 +47,7 @@ jobs:
           base64 --decode task20/r15-r11/r15-r11-android.patch.xz.b64 > "$RUNNER_TEMP/r15-r11.patch.xz"
           printf '%s  %s\n' '3e1b15144ef0c2c724a15ee5a892e21458a9fe380d32a369f8f5b68f2da1ef80' "$RUNNER_TEMP/r15-r11.patch.xz" | sha256sum -c -
           xz --decompress --stdout "$RUNNER_TEMP/r15-r11.patch.xz" > "$RUNNER_TEMP/r15-r11.patch"
-          printf '%s  %s\n' '61b5fdf0fb65564119aed9fbc450eccea0dc63fd72c6ce4f83411a8b16fa814d' "$RUNNER_TEMP/r15-r11.patch" | sha256sum -c -
+          printf '%s  %s\n' '18f96aebd0f5274177b332ad68bc166ccf61786592cc3a8cbe59e22e0267905d' "$RUNNER_TEMP/r15-r11.patch" | sha256sum -c -
           cd "$base"
           patch --batch --forward -p1 < "$RUNNER_TEMP/r15-r11.patch"
           test -s android_local/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java
