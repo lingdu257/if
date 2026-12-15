@@ -58,7 +58,7 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/task20-r15-r11/android_local"
           out="$RUNNER_TEMP/task20-r15-r13"
-          mkdir -p "$out/classes" "$out/dex" "$out/metadata"
+          mkdir -p "$out/classes" "$out/dex" "$out/metadata" "$out/tools/lib64"
           sdk="$ANDROID_HOME/platforms/android-34/android.jar"
           bt="$ANDROID_HOME/build-tools/34.0.0"
           test -s "$sdk"
@@ -124,10 +124,12 @@ jobs:
           }
           JS
           cp "$out/R.java" "$out/metadata/R.java"
+          cp "$bt/aapt2" "$out/tools/aapt2"
+          if [[ -f "$bt/lib64/libc++_shared.so" ]]; then cp "$bt/lib64/libc++_shared.so" "$out/tools/lib64/"; fi
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$out/metadata/CaptureDemoActivity.java"
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java" "$out/metadata/LocalCaptureService.java"
           printf '%s\n' 'DEX payload only; not a complete APK. Host resources must retain IDs 0x7f08056a and 0x7f08056b. Kotlin stdlib is expected from the existing host APK and is deliberately not bundled.' > "$out/BUILD_SCOPE.txt"
-          (cd "$out" && sha256sum task20-native-host-classes.jar dex/classes.dex AndroidManifest.additions.xml HostLaunchBridge.js R.java BUILD_SCOPE.txt > SHA256SUMS.txt)
+          (cd "$out" && sha256sum task20-native-host-classes.jar dex/classes.dex AndroidManifest.additions.xml HostLaunchBridge.js R.java BUILD_SCOPE.txt tools/aapt2 tools/lib64/libc++_shared.so > SHA256SUMS.txt)
           mkdir -p "$RUNNER_TEMP/task20-r15-r13-payload"
           cp -R "$out/." "$RUNNER_TEMP/task20-r15-r13-payload/"
           cd "$RUNNER_TEMP"
