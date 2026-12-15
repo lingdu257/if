@@ -70,7 +70,7 @@ jobs:
             timeout 15s adb -s emulator-5554 shell dumpsys window windows > "$evidence/windows-final.txt" 2>&1
             timeout 15s adb -s emulator-5554 shell dumpsys notification --noredact > "$evidence/notifications-final.txt" 2>&1
             cp "$log" "$evidence/emulator.log" 2>/dev/null
-            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
+            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
               cp "$RUNNER_TEMP/$f" "$evidence/$f" 2>/dev/null
             done
             adb -s emulator-5554 emu kill >/dev/null 2>&1
@@ -222,11 +222,17 @@ jobs:
               b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
               x,y=(x1+x2)//2,(y1+y2)//2
           else:
-              windows=open(sys.argv[1].replace('task20-orb-visible.xml','task20-windows-before-stop.txt'),encoding='utf-8').read()
-              block=re.search(r'Window #[^\n]*Hymn Studio 本地紧急断开:(.*?)(?=\n  Window #|\Z)',windows,re.S)
-              if not block: raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_TITLE_NOT_FOUND')
-              frame=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block.group(1))
-              if not frame: raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_FRAME_NOT_FOUND')
+              import os
+              windows_path=os.path.join(os.path.dirname(sys.argv[1]),'task20-windows-before-stop.txt')
+              windows=open(windows_path,encoding='utf-8').read()
+              idx=windows.find('Hymn Studio 本地紧急断开')
+              if idx<0: raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_TITLE_NOT_FOUND')
+              end=windows.find('\n  Window #',idx)
+              block=windows[idx:] if end<0 else windows[idx:end]
+              frame=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block)
+              if not frame:
+                  print(block)
+                  raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_FRAME_NOT_FOUND')
               x1,y1,x2,y2=map(int,frame.groups())
               x,y=(x1+x2)//2,(y1+y2)//2
               print('ORB_ACCESSIBILITY_NODE_MISSING_USING_LIVE_WINDOW_FRAME',x1,y1,x2,y2,x,y)
