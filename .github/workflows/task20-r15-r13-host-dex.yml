@@ -97,8 +97,32 @@ jobs:
             'Ltop/jianpushibie/hymnstudio/capture/CaptureDemoActivity;'; do
             grep -F "$klass" "$out/metadata/dexdump.txt"
           done
-          cp "$GITHUB_WORKSPACE/task20/r15-r11/AndroidManifest.additions.xml" "$out/AndroidManifest.additions.xml"
-          cp "$GITHUB_WORKSPACE/task20/r15-r11/HostLaunchBridge.js" "$out/HostLaunchBridge.js"
+          cat > "$out/AndroidManifest.additions.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="merge" />
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="merge" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="merge" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="merge" />
+            <permission android:name="top.jianpushibie.hymnstudio.autox.permission.LOCAL_STOP" android:protectionLevel="signature" />
+            <uses-permission android:name="top.jianpushibie.hymnstudio.autox.permission.LOCAL_STOP" />
+            <application>
+              <activity android:name="top.jianpushibie.hymnstudio.capture.CaptureDemoActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+              <service android:name="top.jianpushibie.hymnstudio.capture.LocalCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+            </application>
+          </manifest>
+          XML
+          cat > "$out/HostLaunchBridge.js" <<'JS'
+          function launchLocalSafetyLifecyclePreview(context) {
+            try {
+              var Intent = android.content.Intent;
+              var cls = context.getClassLoader().loadClass("top.jianpushibie.hymnstudio.capture.CaptureDemoActivity");
+              var intent = new Intent(context, cls);
+              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+              context.startActivity(intent);
+              return true;
+            } catch (e) { return false; }
+          }
+          JS
           cp "$out/R.java" "$out/metadata/R.java"
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$out/metadata/CaptureDemoActivity.java"
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java" "$out/metadata/LocalCaptureService.java"
