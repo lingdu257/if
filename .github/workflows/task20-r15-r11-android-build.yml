@@ -1,10 +1,11 @@
-name: Task20 R15 R11 Android build and artifact verification
+name: Task20 R15 R12 build and Android 16 runtime QA
 on:
   push:
     branches:
       - task20-runner-probe-20261215
     paths:
       - '.github/workflows/task20-r15-r11-android-build.yml'
+      - 'task20-r4-local-preview.zip'
       - 'task20/r15-r11/r15-r11-android.patch.xz.b64'
       - 'task20/r15-r11/android16-display-context-fix.patch'
   workflow_dispatch:
@@ -250,4 +251,522 @@ jobs:
           name: Task20-R15-R12-Android16-QA-SOFTWARE-CODEC
           path: ${{ runner.temp }}/task20-r15-r11-output/
           if-no-files-found: error
+          retention-days: 7
+  android-16-runtime-smoke:
+    needs: android-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android 16 emulator packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36' 'system-images;android-36;google_apis;x86_64' 'emulator' 'platform-tools'
+      - name: Download APKs from this build
+        uses: actions/download-artifact@v4
+        with:
+          name: Task20-R15-R12-Android16-QA-SOFTWARE-CODEC
+          path: ${{ runner.temp }}/task20-r15-r11-qa
+      - name: Boot Android 16 and run orb stop plus capture consent tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          evidence="$RUNNER_TEMP/task20-r15-r11-runtime-evidence"
+          mkdir -p "$evidence"
+          test -s "$RUNNER_TEMP/task20-r15-r11-qa/orb-preview-debug.apk"
+          test -s "$RUNNER_TEMP/task20-r15-r11-qa/capture-debug.apk"
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 600 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libegl1 libdbus-1-3 libfontconfig1 libasound2t64 libtcmalloc-minimal4
+          emulator -accel-check
+          export ANDROID_USER_HOME="$RUNNER_TEMP/task20-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-36;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --force --name task20r15r11 --package "$image" --path "$ANDROID_AVD_HOME/task20r15r11.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/task20r15r11.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/task20r15r11.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME/task20r15r11.avd" > "$ANDROID_AVD_HOME/task20r15r11.ini"
+          fi
+          adb start-server
+          log="$RUNNER_TEMP/task20-emulator.log"
+          emulator -avd task20r15r11 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            set +e
+            timeout 15s adb -s emulator-5554 logcat -d -s AndroidRuntime:E > "$evidence/android-runtime-errors.txt" 2>&1
+            timeout 20s adb -s emulator-5554 logcat -d -v threadtime > "$evidence/logcat-full.txt" 2>&1
+            timeout 15s adb -s emulator-5554 shell dumpsys window windows > "$evidence/windows-final.txt" 2>&1
+            timeout 15s adb -s emulator-5554 shell dumpsys notification --noredact > "$evidence/notifications-final.txt" 2>&1
+            cp "$log" "$evidence/emulator.log" 2>/dev/null
+            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt task20-positive-consent-first.xml task20-positive-mode-options.xml task20-positive-mode-options.png task20-positive-consent-stage-full.xml task20-positive-consent-stage-full.png task20-positive-consent-stage-*.xml task20-positive-consent-stage-*.png task20-positive-service.txt task20-positive-window.txt task20-positive-notifications.txt task20-positive-status.xml task20-positive-stop-services.txt task20-positive-stop-windows.txt task20-positive-stop-notifications.txt task20-positive-media-projection.txt task20-positive-media-projection-after-consent.txt task20-positive-logcat.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
+              cp "$RUNNER_TEMP/$f" "$evidence/$f" 2>/dev/null
+            done
+            for f in "$RUNNER_TEMP"/task20-positive-consent-stage-*.xml "$RUNNER_TEMP"/task20-positive-consent-stage-*.png; do
+              [[ -f "$f" ]] && cp "$f" "$evidence/" 2>/dev/null
+            done
+            adb -s emulator-5554 emu kill >/dev/null 2>&1
+            kill "$pid" 2>/dev/null
+            echo "TASK20_ANDROID16_RUNTIME_EXIT=$rc"
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo TASK20_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
+            if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] || { echo TASK20_ADB_NOT_READY; exit 5; }
+          for i in $(seq 1 90); do
+            [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { echo TASK20_ANDROID16_BOOT_TIMEOUT; exit 6; }
+          adb -s emulator-5554 shell getprop ro.build.version.sdk | tee "$evidence/android-sdk.txt"
+          grep -Fx 36 "$evidence/android-sdk.txt"
+
+          echo TASK20_RUNTIME_EMULATOR_BOOTED_AND_APK_INSTALL_START
+          # Orb preview: grant special overlay access through Android Settings as a simulated user.
+          adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/orb-preview-debug.apk"
+          orb_pkg='top.jianpushibie.hymnstudio.orbpreview'
+          adb -s emulator-5554 shell pm grant "$orb_pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell am start -W -n "$orb_pkg/top.jianpushibie.hymnstudio.orb.DemoActivity"
+          sleep 2
+          adb -s emulator-5554 shell screencap -p /sdcard/capture-main.png
+          adb -s emulator-5554 pull /sdcard/capture-main.png "$RUNNER_TEMP/capture-main.png"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-ui.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-orb-ui.xml "$RUNNER_TEMP/task20-orb-ui.xml"
+          python3 - "$RUNNER_TEMP/task20-orb-ui.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='允许显示悬浮窗']
+          if not nodes: raise SystemExit('OVERLAY_PERMISSION_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-overlay-settings-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('OVERLAY_PERMISSION_BUTTON_FOUND',b)
+          PY
+          read -r px py < /tmp/task20-overlay-settings-tap.txt
+          echo TASK20_OPEN_OVERLAY_SETTINGS $px $py
+          adb -s emulator-5554 shell input tap "$px" "$py"
+          sleep 5
+          echo TASK20_OVERLAY_SETTINGS_OPENED
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-overlay-settings.png
+          adb -s emulator-5554 pull /sdcard/task20-overlay-settings.png "$RUNNER_TEMP/task20-overlay-settings.png"
+          adb -s emulator-5554 shell dumpsys activity activities > "$RUNNER_TEMP/task20-overlay-settings-activity.txt"
+          adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-overlay-settings-windows.txt"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-overlay-settings.xml >/dev/null 2>&1 || echo OVERLAY_SETTINGS_UIAUTOMATOR_DUMP_FAILED
+          if adb -s emulator-5554 shell ls /sdcard/task20-overlay-settings.xml >/dev/null 2>&1; then adb -s emulator-5554 pull /sdcard/task20-overlay-settings.xml "$RUNNER_TEMP/task20-overlay-settings.xml"; else echo OVERLAY_SETTINGS_XML_UNAVAILABLE; exit 1; fi
+          # The first Android screen is the list of apps; open the Hymn Studio row.
+          python3 - "$RUNNER_TEMP/task20-overlay-settings.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if 'Hymn Studio' in n.attrib.get('text','')]
+          if not nodes:
+              print(open(sys.argv[1],encoding='utf-8').read())
+              raise SystemExit('HYMN_STUDIO_OVERLAY_APP_ROW_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-overlay-row-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('HYMN_STUDIO_OVERLAY_APP_ROW_FOUND',b,nodes[0].attrib.get('text'))
+          PY
+          read -r rx ry < /tmp/task20-overlay-row-tap.txt
+          adb -s emulator-5554 shell input tap "$rx" "$ry"
+          sleep 2
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-overlay-detail.png
+          adb -s emulator-5554 pull /sdcard/task20-overlay-detail.png "$RUNNER_TEMP/task20-overlay-detail.png"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-overlay-detail.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-overlay-detail.xml "$RUNNER_TEMP/task20-overlay-detail.xml"
+          python3 - "$RUNNER_TEMP/task20-overlay-detail.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('checkable')=='true' and n.attrib.get('clickable')=='true']
+          if not nodes:
+              print(open(sys.argv[1],encoding='utf-8').read())
+              raise SystemExit('OVERLAY_APP_DETAIL_SWITCH_NOT_FOUND')
+          n=nodes[0]
+          if n.attrib.get('checked','false').lower()!='true':
+              b=n.attrib.get('bounds','');x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+              open('/tmp/task20-overlay-switch-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+              print('OVERLAY_APP_DETAIL_SWITCH_TAP_REQUIRED',b,n.attrib)
+          else:
+              open('/tmp/task20-overlay-switch-tap.txt','w').write('0 0\n')
+              print('OVERLAY_APP_DETAIL_ALREADY_ALLOWED')
+          PY
+          read -r tx ty < /tmp/task20-overlay-switch-tap.txt
+          if [[ "$tx" != 0 || "$ty" != 0 ]]; then adb -s emulator-5554 shell input tap "$tx" "$ty"; fi
+          sleep 2
+          sleep 2
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 1
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 2
+          adb -s emulator-5554 shell appops get "$orb_pkg" SYSTEM_ALERT_WINDOW | tee "$RUNNER_TEMP/task20-overlay-appops.txt"
+          grep -Eqi 'SYSTEM_ALERT_WINDOW:.*allow|SYSTEM_ALERT_WINDOW.*allow' "$RUNNER_TEMP/task20-overlay-appops.txt"
+          adb -s emulator-5554 shell pm grant "$orb_pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell appops get "$orb_pkg" POST_NOTIFICATION | tee "$RUNNER_TEMP/task20-notification-appops.txt" || true
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-ui.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-orb-ui.xml "$RUNNER_TEMP/task20-orb-ui.xml"
+          python3 - "$RUNNER_TEMP/task20-orb-ui.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='开始本地演练']
+          if not nodes: raise SystemExit('ORB_START_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-orb-start.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('ORB_START_BUTTON_FOUND',b)
+          PY
+          read -r ox oy < /tmp/task20-orb-start.txt
+          adb -s emulator-5554 shell input tap "$ox" "$oy"
+          sleep 3
+          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$RUNNER_TEMP/task20-orb-diag.txt" 2>&1 || true
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-after-start.png
+          adb -s emulator-5554 pull /sdcard/task20-after-start.png "$RUNNER_TEMP/task20-after-start.png"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-start-ui-after.xml >/dev/null 2>&1 || true
+          adb -s emulator-5554 pull /sdcard/task20-start-ui-after.xml "$RUNNER_TEMP/task20-start-ui-after.xml" 2>/dev/null || true
+          adb -s emulator-5554 shell dumpsys activity services "$orb_pkg" > "$RUNNER_TEMP/task20-services-after-start.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys activity activities > "$RUNNER_TEMP/task20-activities-after-start.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-notifications-after-start.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows-after-start.txt" 2>&1
+          { adb -s emulator-5554 shell appops get "$orb_pkg" SYSTEM_ALERT_WINDOW; adb -s emulator-5554 shell appops get "$orb_pkg" POST_NOTIFICATION; } > "$RUNNER_TEMP/task20-start-appops.txt" 2>&1
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows-before-stop.txt"
+            grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-before-stop.txt" && break
+            sleep 1
+          done
+          if ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-before-stop.txt"; then
+            echo ORB_WINDOW_NOT_CREATED_AFTER_START_TAP
+            cat "$RUNNER_TEMP/task20-services-after-start.txt"
+            cat "$RUNNER_TEMP/task20-start-appops.txt"
+            grep -Ei 'Task20OrbDiag|orbpreview|AndroidRuntime|FATAL EXCEPTION|ForegroundService|startForeground|SecurityException|Permission Denial|not allowed' "$RUNNER_TEMP/task20-orb-diag.txt" | tail -120 || true
+            exit 1
+          fi
+          grep -F 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-before-stop.txt"
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-notifications-before-stop.txt"
+          grep -F 'Hymn Studio 紧急断开' "$RUNNER_TEMP/task20-notifications-before-stop.txt"
+          adb -s emulator-5554 shell screencap -p /sdcard/orb-visible.png
+          adb -s emulator-5554 pull /sdcard/orb-visible.png "$RUNNER_TEMP/orb-visible.png"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-visible.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-orb-visible.xml "$RUNNER_TEMP/task20-orb-visible.xml"
+          python3 - "$RUNNER_TEMP/task20-orb-visible.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if '紧急断开' in n.attrib.get('content-desc','')]
+          if nodes:
+              b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+              x,y=(x1+x2)//2,(y1+y2)//2
+          else:
+              import os
+              windows_path=os.path.join(os.path.dirname(sys.argv[1]),'task20-windows-before-stop.txt')
+              windows=open(windows_path,encoding='utf-8').read()
+              idx=windows.find('Hymn Studio 本地紧急断开')
+              if idx<0: raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_TITLE_NOT_FOUND')
+              end=windows.find('\n  Window #',idx)
+              block=windows[idx:] if end<0 else windows[idx:end]
+              frame=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block)
+              if not frame:
+                  print(block)
+                  raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_FRAME_NOT_FOUND')
+              x1,y1,x2,y2=map(int,frame.groups())
+              x,y=(x1+x2)//2,(y1+y2)//2
+              print('ORB_ACCESSIBILITY_NODE_MISSING_USING_LIVE_WINDOW_FRAME',x1,y1,x2,y2,x,y)
+          open('/tmp/task20-orb-stop.txt','w').write(f'{x} {y}\n')
+          print('EMERGENCY_ORB_TAP_TARGET',x,y)
+          PY
+          read -r sx sy < /tmp/task20-orb-stop.txt
+          adb -s emulator-5554 shell input tap "$sx" "$sy"
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows-after-stop.txt"
+            if ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-after-stop.txt"; then break; fi
+            sleep 1
+          done
+          if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-after-stop.txt"; then echo ORB_WINDOW_NOT_REMOVED; exit 1; fi
+          active_notification_pattern='NotificationRecord.*pkg=top.jianpushibie.hymnstudio.orbpreview.*id=803 tag=hymn-local-orb-'
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-notifications-after-stop.txt"
+            if ! grep -Eq "$active_notification_pattern" "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then break; fi
+            sleep 1
+          done
+          if grep -Eq "$active_notification_pattern" "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then
+            echo ORB_STOP_ACTIVE_NOTIFICATION_RECORD_REMAINS
+            grep -E "$active_notification_pattern" "$RUNNER_TEMP/task20-notifications-after-stop.txt" || true
+            exit 1
+          fi
+          adb -s emulator-5554 shell screencap -p /sdcard/orb-stopped.png
+          adb -s emulator-5554 pull /sdcard/orb-stopped.png "$RUNNER_TEMP/orb-stopped.png"
+          echo TASK20_R15_R11_ORB_RUNTIME_STOP_OK
+
+          # Capture preview: grant its overlay special access through Android Settings first.
+          adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/capture-debug.apk"
+          capture_pkg='top.jianpushibie.hymnstudio.capturepreview'
+          adb -s emulator-5554 shell pm grant "$capture_pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell am start -W -n "$capture_pkg/top.jianpushibie.hymnstudio.capture.CaptureDemoActivity"
+          sleep 2
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-initial.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-capture-initial.xml "$RUNNER_TEMP/task20-capture-initial.xml"
+          python3 - "$RUNNER_TEMP/task20-capture-initial.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='申请系统屏幕共享授权']
+          if not nodes: raise SystemExit('CAPTURE_INITIAL_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-capture-initial-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('CAPTURE_INITIAL_BUTTON_FOUND',b)
+          PY
+          read -r ix iy < /tmp/task20-capture-initial-tap.txt
+          adb -s emulator-5554 shell input tap "$ix" "$iy"
+          sleep 2
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-capture-overlay-settings.png
+          adb -s emulator-5554 pull /sdcard/task20-capture-overlay-settings.png "$RUNNER_TEMP/task20-capture-overlay-settings.png"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-overlay-settings.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-capture-overlay-settings.xml "$RUNNER_TEMP/task20-capture-overlay-settings.xml"
+          python3 - "$RUNNER_TEMP/task20-capture-overlay-settings.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if '联合停止演练' in n.attrib.get('text','')]
+          if not nodes:
+              print(open(sys.argv[1],encoding='utf-8').read())
+              raise SystemExit('CAPTURE_OVERLAY_APP_ROW_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-capture-overlay-row.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('CAPTURE_OVERLAY_APP_ROW_FOUND',b)
+          PY
+          read -r crx cry < /tmp/task20-capture-overlay-row.txt
+          adb -s emulator-5554 shell input tap "$crx" "$cry"
+          sleep 2
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-capture-overlay-detail.png
+          adb -s emulator-5554 pull /sdcard/task20-capture-overlay-detail.png "$RUNNER_TEMP/task20-capture-overlay-detail.png"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-overlay-detail.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-capture-overlay-detail.xml "$RUNNER_TEMP/task20-capture-overlay-detail.xml"
+          python3 - "$RUNNER_TEMP/task20-capture-overlay-detail.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('checkable')=='true' and n.attrib.get('clickable')=='true']
+          if not nodes:
+              print(open(sys.argv[1],encoding='utf-8').read())
+              raise SystemExit('CAPTURE_OVERLAY_DETAIL_SWITCH_NOT_FOUND')
+          n=nodes[0]
+          if n.attrib.get('checked','false').lower()!='true':
+              b=n.attrib.get('bounds','');x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+              open('/tmp/task20-capture-overlay-switch.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+              print('CAPTURE_OVERLAY_SWITCH_TAP_REQUIRED',b)
+          else:
+              open('/tmp/task20-capture-overlay-switch.txt','w').write('0 0\n')
+              print('CAPTURE_OVERLAY_ALREADY_ALLOWED')
+          PY
+          read -r ctx cty < /tmp/task20-capture-overlay-switch.txt
+          if [[ "$ctx" != 0 || "$cty" != 0 ]]; then adb -s emulator-5554 shell input tap "$ctx" "$cty"; fi
+          sleep 2
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 1
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 2
+          adb -s emulator-5554 shell appops get "$capture_pkg" SYSTEM_ALERT_WINDOW | tee "$RUNNER_TEMP/task20-capture-overlay-appops.txt"
+          grep -Eqi 'SYSTEM_ALERT_WINDOW:.*allow|SYSTEM_ALERT_WINDOW.*allow' "$RUNNER_TEMP/task20-capture-overlay-appops.txt"
+
+          # Now request MediaProjection consent; never accept it in automation.
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-before.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-capture-before.xml "$RUNNER_TEMP/task20-capture-before.xml"
+          grep -F '系统授权每次都需要' "$RUNNER_TEMP/task20-capture-before.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/capture-main.png
+          adb -s emulator-5554 pull /sdcard/capture-main.png "$RUNNER_TEMP/capture-main.png"
+          python3 - "$RUNNER_TEMP/task20-capture-before.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='申请系统屏幕共享授权']
+          if not nodes: raise SystemExit('CAPTURE_CONSENT_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-capture-consent-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('CAPTURE_CONSENT_BUTTON_FOUND',b)
+          PY
+          read -r cx cy < /tmp/task20-capture-consent-tap.txt
+          adb -s emulator-5554 shell input tap "$cx" "$cy"
+          sleep 3
+          adb -s emulator-5554 shell dumpsys activity activities > "$RUNNER_TEMP/task20-consent-activity.txt"
+          adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-consent-windows.txt"
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-consent-dialog.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-consent-dialog.xml "$RUNNER_TEMP/task20-consent-dialog.xml"
+          if ! grep -Eqi 'Start now|Start recording|Start|开始|整个屏幕|单个应用|仅此应用|This app|Entire screen|Screen capture|屏幕共享' "$RUNNER_TEMP/task20-consent-dialog.xml" && ! grep -Eqi 'permissioncontroller|com.android.systemui' "$RUNNER_TEMP/task20-consent-windows.txt"; then
+            echo SYSTEM_MEDIAPROJECTION_CONSENT_UI_NOT_DETECTED
+            cat "$RUNNER_TEMP/task20-consent-dialog.xml"
+            exit 1
+          fi
+          adb -s emulator-5554 shell screencap -p /sdcard/capture-consent.png
+          adb -s emulator-5554 pull /sdcard/capture-consent.png "$RUNNER_TEMP/capture-consent.png"
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 2
+          adb -s emulator-5554 shell dumpsys activity services "$capture_pkg" > "$RUNNER_TEMP/task20-capture-services.txt"
+          if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-capture-services.txt"; then echo CAPTURE_SERVICE_STARTED_WITHOUT_CONSENT; exit 1; fi
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-after-cancel.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-capture-after-cancel.xml "$RUNNER_TEMP/task20-capture-after-cancel.xml"
+          grep -F '没有授权，未开始采集' "$RUNNER_TEMP/task20-capture-after-cancel.xml"
+          echo TASK20_R15_R11_CAPTURE_CONSENT_CANCEL_FAIL_CLOSED_OK
+
+          # Positive-consent test: this is an isolated disposable API 36 emulator.
+          # The automation explicitly selects full-screen mode and taps the Android system consent button.
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-first.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-first.xml "$RUNNER_TEMP/task20-positive-consent-first.xml"
+          python3 - "$RUNNER_TEMP/task20-positive-consent-first.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='申请系统屏幕共享授权' and n.attrib.get('clickable')=='true']
+          if not nodes: raise SystemExit('POSITIVE_CAPTURE_START_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-positive-start-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_CAPTURE_START_BUTTON_FOUND',b)
+          PY
+          read -r px py < /tmp/task20-positive-start-tap.txt
+          adb -s emulator-5554 shell input tap "$px" "$py"
+          sleep 2
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-stage-1.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-1.xml "$RUNNER_TEMP/task20-positive-consent-stage-1.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-consent-stage-1.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-1.png "$RUNNER_TEMP/task20-positive-consent-stage-1.png"
+          python3 - "$RUNNER_TEMP/task20-positive-consent-stage-1.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('resource-id')=='com.android.systemui:id/screen_share_mode_options' and n.attrib.get('clickable')=='true']
+          if not nodes: raise SystemExit('POSITIVE_SCREEN_SHARE_MODE_SELECTOR_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-positive-mode-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_SCREEN_SHARE_MODE_SELECTOR_FOUND',b)
+          PY
+          read -r mx my < /tmp/task20-positive-mode-tap.txt
+          adb -s emulator-5554 shell input tap "$mx" "$my"
+          sleep 1
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-mode-options.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-mode-options.xml "$RUNNER_TEMP/task20-positive-mode-options.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-mode-options.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-mode-options.png "$RUNNER_TEMP/task20-positive-mode-options.png"
+          python3 - "$RUNNER_TEMP/task20-positive-mode-options.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          options=[n for n in root.iter('node') if n.attrib.get('text','').strip().lower() in {'share entire screen','entire screen'}]
+          if not options:
+              print([(n.attrib.get('text'),n.attrib.get('class'),n.attrib.get('clickable'),n.attrib.get('bounds')) for n in root.iter('node') if n.attrib.get('text')])
+              raise SystemExit('POSITIVE_ENTIRE_SCREEN_OPTION_NOT_FOUND')
+          b=options[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-positive-entire-screen-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_ENTIRE_SCREEN_OPTION_FOUND',b,options[0].attrib.get('text'))
+          PY
+          read -r ex ey < /tmp/task20-positive-entire-screen-tap.txt
+          adb -s emulator-5554 shell input tap "$ex" "$ey"
+          sleep 1
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-stage-full.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-full.xml "$RUNNER_TEMP/task20-positive-consent-stage-full.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-consent-stage-full.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-full.png "$RUNNER_TEMP/task20-positive-consent-stage-full.png"
+          python3 - "$RUNNER_TEMP/task20-positive-consent-stage-full.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          buttons=[n for n in root.iter('node') if n.attrib.get('clickable')=='true' and n.attrib.get('class','').endswith('Button') and n.attrib.get('text','').strip().lower() in {'share screen','start','start now','start recording'}]
+          if not buttons:
+              print([(n.attrib.get('text'),n.attrib.get('class'),n.attrib.get('clickable'),n.attrib.get('bounds')) for n in root.iter('node') if n.attrib.get('text')])
+              raise SystemExit('POSITIVE_FULL_SCREEN_SHARE_CONFIRM_BUTTON_NOT_FOUND')
+          b=buttons[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-positive-full-confirm-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_FULL_SCREEN_SHARE_CONFIRM_BUTTON_FOUND',b,buttons[0].attrib.get('text'))
+          PY
+          read -r fx fy < /tmp/task20-positive-full-confirm-tap.txt
+          adb -s emulator-5554 shell input tap "$fx" "$fy"
+          sleep 2
+          accepted=1
+          echo POSITIVE_USER_CONFIRMED_FULL_SCREEN_CAPTURE_IN_ANDROID_SYSTEM_DIALOG
+          echo POSITIVE_MEDIAPROJECTION_CONSENT_ACCEPTED_IN_ISOLATED_EMULATOR
+          adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection-after-consent.txt" 2>&1 || true
+          sleep 2
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys activity services "$capture_pkg" > "$RUNNER_TEMP/task20-positive-service.txt" 2>&1
+            if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-service.txt"; then break; fi
+            sleep 0.5
+          done
+          adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-positive-window.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-positive-notifications.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection.txt" 2>&1 || true
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-status.xml >/dev/null 2>&1 || true
+          adb -s emulator-5554 pull /sdcard/task20-positive-status.xml "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-final.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-final.png "$RUNNER_TEMP/task20-positive-final.png"
+          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s AndroidRuntime:E Task20OrbDiag:E Task20CaptureDiag:E LocalCaptureService:E > "$RUNNER_TEMP/task20-positive-logcat.txt" 2>&1 || true
+          if ! grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-service.txt"; then
+            echo POSITIVE_CONSENT_ACCEPTED_BUT_LOCAL_CAPTURE_SERVICE_NOT_RUNNING
+            cat "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'CAPTURE_PROJECTION_ACQUIRED=true' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo POSITIVE_CAPTURE_PROJECTION_TOKEN_NOT_ACQUIRED
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'QA_ONLY_SOFTWARE_ENCODER_FALLBACK' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo QA_SOFTWARE_ENCODER_FALLBACK_NOT_USED_AS_EXPECTED_ON_GITHUB_EMULATOR
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'CAPTURE_ENCODER_READY' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo POSITIVE_CAPTURE_ENCODER_NOT_INITIALIZED
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'CAPTURE_VIRTUAL_DISPLAY_CREATED=true' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo POSITIVE_CAPTURE_VIRTUAL_DISPLAY_NOT_CREATED
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if grep -Fq 'Media Projection: null' "$RUNNER_TEMP/task20-positive-media-projection.txt"; then
+            echo POSITIVE_MEDIA_PROJECTION_NOT_ACTIVE
+            cat "$RUNNER_TEMP/task20-positive-media-projection.txt"
+            exit 1
+          fi
+          echo TASK20_R15_R12_QA_SOFTWARE_CODEC_CAPTURE_PIPELINE_OK
+          if ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-window.txt"; then
+            echo POSITIVE_CAPTURE_SERVICE_STARTED_WITHOUT_SERVICE_OWNED_EMERGENCY_ORB
+            cat "$RUNNER_TEMP/task20-positive-service.txt"
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          echo TASK20_R15_R12_POSITIVE_CAPTURE_SERVICE_AND_SERVICE_OWNED_ORB_OK
+          python3 - "$RUNNER_TEMP/task20-positive-window.txt" <<'PY'
+          import sys,re
+          s=open(sys.argv[1],encoding='utf-8').read()
+          i=s.find('Hymn Studio 本地紧急断开')
+          if i<0: raise SystemExit('POSITIVE_ORB_WINDOW_TITLE_NOT_FOUND')
+          e=s.find('\n  Window #',i)
+          block=s[i:] if e<0 else s[i:e]
+          m=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block)
+          if not m: raise SystemExit('POSITIVE_ORB_WINDOW_FRAME_NOT_FOUND')
+          x1,y1,x2,y2=map(int,m.groups())
+          open('/tmp/task20-positive-orb-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_SERVICE_ORB_FRAME',x1,y1,x2,y2)
+          PY
+          read -r sx sy < /tmp/task20-positive-orb-tap.txt
+          adb -s emulator-5554 shell input tap "$sx" "$sy"
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys activity services "$capture_pkg" > "$RUNNER_TEMP/task20-positive-stop-services.txt" 2>&1
+            adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-positive-stop-windows.txt" 2>&1
+            if ! grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-stop-services.txt" && ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-stop-windows.txt"; then break; fi
+            sleep 1
+          done
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-positive-stop-notifications.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection.txt" 2>&1 || true
+          if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-stop-services.txt"; then echo POSITIVE_CAPTURE_SERVICE_NOT_STOPPED; exit 1; fi
+          if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-stop-windows.txt"; then echo POSITIVE_SERVICE_ORB_NOT_REMOVED; exit 1; fi
+          if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=909' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_CAPTURE_FOREGROUND_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=803 tag=hymn-local-orb-' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_ORB_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          echo TASK20_R15_R12_POSITIVE_CONSENT_SERVICE_AND_EMERGENCY_STOP_OK
+      - name: Upload Android 16 runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Task20-R15-R11-Android16-Runtime-Evidence
+          path: ${{ runner.temp }}/task20-r15-r11-runtime-evidence/
+          if-no-files-found: warn
           retention-days: 7
