@@ -1,0 +1,122 @@
+name: Task20 R15 R13 host DEX payload
+on:
+  push:
+    branches:
+      - task20-r15-r13-host-dex-20261216
+    paths:
+      - '.github/workflows/task20-r15-r13-host-dex.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-host-dex:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout pinned public safety-source branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK 34
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install pinned Android platform and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0' 'platform-tools'
+      - name: Reconstruct verified R15 R11 native source
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' '1999f22f76c0be50374ce31cdf9315e06ceea16b48586206e4de8af9678f56a5' 'task20-r4-local-preview.zip' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/task20-r15-r11"
+          base="$RUNNER_TEMP/task20-r15-r11"
+          unzip -q task20-r4-local-preview.zip -d "$base"
+          base64 --decode task20/r15-r11/r15-r11-android.patch.xz.b64 > "$RUNNER_TEMP/r15-r11.patch.xz"
+          printf '%s  %s\n' '3e1b15144ef0c2c724a15ee5a892e21458a9fe380d32a369f8f5b68f2da1ef80' "$RUNNER_TEMP/r15-r11.patch.xz" | sha256sum -c -
+          xz --decompress --stdout "$RUNNER_TEMP/r15-r11.patch.xz" > "$RUNNER_TEMP/r15-r11.patch"
+          printf '%s  %s\n' '18f96aebd0f5274177b332ad68bc166ccf61786592cc3a8cbe59e22e0267905d' "$RUNNER_TEMP/r15-r11.patch" | sha256sum -c -
+          cd "$base"
+          patch --batch --forward -p1 < "$RUNNER_TEMP/r15-r11.patch"
+          cd "$base/android_local"
+          patch --batch --forward -p1 < "$GITHUB_WORKSPACE/task20/r15-r11/android16-display-context-fix.patch"
+          test -s safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java
+          test -s orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
+          test -s capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java
+          grep -F 'createDisplayContext(display).createWindowContext' orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
+          echo R15_R12_NATIVE_SOURCE_READY
+      - name: Compile production native classes against Android 34
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/task20-r15-r11/android_local"
+          out="$RUNNER_TEMP/task20-r15-r13"
+          mkdir -p "$out/classes" "$out/dex" "$out/metadata"
+          sdk="$ANDROID_HOME/platforms/android-34/android.jar"
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          test -s "$sdk"
+          test -x "$bt/d8"
+          curl --fail --silent --show-error --location --retry 2 --max-time 180 https://github.com/JetBrains/kotlin/releases/download/v1.9.25/kotlin-compiler-1.9.25.zip -o "$RUNNER_TEMP/kotlin.zip"
+          unzip -tq "$RUNNER_TEMP/kotlin.zip"
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin-1.9.25"
+          kh="$RUNNER_TEMP/kotlin-1.9.25/kotlinc"
+          ks="$kh/lib/kotlin-stdlib.jar"
+          test -s "$ks"
+          "$kh/bin/kotlinc" -version
+          cat > "$out/R.java" <<'JAVA'
+          package top.jianpushibie.hymnstudio.orb;
+          public final class R {
+            private R() {}
+            public static final class drawable {
+              public static final int emergency_orb = 0x7f08056a;
+              public static final int ic_stop_notification = 0x7f08056b;
+            }
+          }
+          JAVA
+          javac -source 8 -target 8 -encoding UTF-8 -classpath "$sdk" -d "$out/classes" "$out/R.java" $(find "$root/safety/src/main/java" -name '*.java' -print)
+          mapfile -t kotlin_sources < <(find "$root/orb/src/main/java" -name '*.kt' -print | sort)
+          "$kh/bin/kotlinc" "${kotlin_sources[@]}" -classpath "$sdk:$out/classes:$ks" -no-stdlib -no-reflect -jvm-target 1.8 -d "$out/classes"
+          mapfile -t java_sources < <(find "$root/capture/src/main/java" -name '*.java' -print | sort)
+          javac -source 8 -target 8 -encoding UTF-8 -classpath "$sdk:$out/classes:$ks" -d "$out/classes" "${java_sources[@]}"
+          jar cf "$out/task20-native-host-classes.jar" -C "$out/classes" .
+          "$bt/d8" --release --min-api 30 --lib "$sdk" --classpath "$ks" --output "$out/dex" "$out/task20-native-host-classes.jar" 2>&1 | tee "$out/d8.log"
+          test -s "$out/dex/classes.dex"
+          "$bt/dexdump" "$out/dex/classes.dex" > "$out/metadata/dexdump.txt"
+          for klass in \
+            'Ltop/jianpushibie/hymnstudio/safety/LocalEmergencyStop;' \
+            'Ltop/jianpushibie/hymnstudio/safety/SessionStopBridge;' \
+            'Ltop/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb;' \
+            'Ltop/jianpushibie/hymnstudio/capture/LocalCaptureService;' \
+            'Ltop/jianpushibie/hymnstudio/capture/CaptureDemoActivity;'; do
+            grep -F "$klass" "$out/metadata/dexdump.txt"
+          done
+          cp "$GITHUB_WORKSPACE/task20/r15-r11/AndroidManifest.additions.xml" "$out/AndroidManifest.additions.xml"
+          cp "$GITHUB_WORKSPACE/task20/r15-r11/HostLaunchBridge.js" "$out/HostLaunchBridge.js"
+          cp "$out/R.java" "$out/metadata/R.java"
+          cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$out/metadata/CaptureDemoActivity.java"
+          cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java" "$out/metadata/LocalCaptureService.java"
+          printf '%s\n' 'DEX payload only; not a complete APK. Host resources must retain IDs 0x7f08056a and 0x7f08056b. Kotlin stdlib is expected from the existing host APK and is deliberately not bundled.' > "$out/BUILD_SCOPE.txt"
+          (cd "$out" && sha256sum task20-native-host-classes.jar dex/classes.dex AndroidManifest.additions.xml HostLaunchBridge.js R.java BUILD_SCOPE.txt > SHA256SUMS.txt)
+          mkdir -p "$RUNNER_TEMP/task20-r15-r13-payload"
+          cp -R "$out/." "$RUNNER_TEMP/task20-r15-r13-payload/"
+          cd "$RUNNER_TEMP"
+          zip -qr task20-r15-r13-host-dex-payload.zip task20-r15-r13-payload
+          sha256sum task20-r15-r13-host-dex-payload.zip
+      - name: Upload native host DEX payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Task20-R15-R13-Host-DEX-Payload
+          path: |
+            ${{ runner.temp }}/task20-r15-r13-host-dex-payload.zip
+            ${{ runner.temp }}/task20-r15-r13-payload/SHA256SUMS.txt
+            ${{ runner.temp }}/task20-r15-r13-payload/metadata/dexdump.txt
+            ${{ runner.temp }}/task20-r15-r13-payload/d8.log
+          if-no-files-found: error
+          retention-days: 7
