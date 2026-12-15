@@ -10,7 +10,7 @@ bt="$sdk/build-tools/34.0.0"
 platform="$sdk/platforms/android-34/android.jar"
 lambda="$bt/core-lambda-stubs.jar"
 for f in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner" "$lambda"; do test -s "$f"; done
-for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do test -s "$f"; done
+for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do test -s "$f"; done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tool" "$work/merged" "$work/generated" "$work/classes" "$work/dex" "$out"
