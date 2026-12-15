@@ -30,7 +30,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: Task20-R15-R11-Android-QA
-          run-id: 49460980070
+          run-id: 49478309140
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/task20-r15-r11-qa
       - name: Boot Android 16 and run orb stop plus capture consent tests
@@ -70,7 +70,7 @@ jobs:
             timeout 15s adb -s emulator-5554 shell dumpsys window windows > "$evidence/windows-final.txt" 2>&1
             timeout 15s adb -s emulator-5554 shell dumpsys notification --noredact > "$evidence/notifications-final.txt" 2>&1
             cp "$log" "$evidence/emulator.log" 2>/dev/null
-            for f in task20-orb-ui.xml task20-after-start.png task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
+            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
               cp "$RUNNER_TEMP/$f" "$evidence/$f" 2>/dev/null
             done
             adb -s emulator-5554 emu kill >/dev/null 2>&1
@@ -185,6 +185,7 @@ jobs:
           read -r ox oy < /tmp/task20-orb-start.txt
           adb -s emulator-5554 shell input tap "$ox" "$oy"
           sleep 3
+          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$RUNNER_TEMP/task20-orb-diag.txt" 2>&1 || true
           adb -s emulator-5554 shell screencap -p /sdcard/task20-after-start.png
           adb -s emulator-5554 pull /sdcard/task20-after-start.png "$RUNNER_TEMP/task20-after-start.png"
           timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-start-ui-after.xml >/dev/null 2>&1 || true
@@ -203,7 +204,7 @@ jobs:
             echo ORB_WINDOW_NOT_CREATED_AFTER_START_TAP
             cat "$RUNNER_TEMP/task20-services-after-start.txt"
             cat "$RUNNER_TEMP/task20-start-appops.txt"
-            grep -Ei 'orbpreview|AndroidRuntime|FATAL EXCEPTION|ForegroundService|startForeground|SecurityException|Permission Denial|not allowed' "$RUNNER_TEMP/logcat-full.txt" | tail -120 || true
+            grep -Ei 'Task20OrbDiag|orbpreview|AndroidRuntime|FATAL EXCEPTION|ForegroundService|startForeground|SecurityException|Permission Denial|not allowed' "$RUNNER_TEMP/task20-orb-diag.txt" | tail -120 || true
             exit 1
           fi
           grep -F 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-before-stop.txt"
