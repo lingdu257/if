@@ -1,0 +1,23 @@
+--- a/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
++++ b/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
+@@ -1,6 +1,7 @@
+ package top.jianpushibie.hymnstudio.orb
+ 
+ import android.app.*
++import android.hardware.display.DisplayManager
+ import android.content.*
+ import android.graphics.PixelFormat
+ import android.os.*
+@@ -23,7 +24,11 @@
+  */
+ class AndroidEmergencyOrb(private val ownerContext: Context, private val fence: LocalEmergencyStop): OrbSurface, SessionStopBridge.EmergencySurfaceStop {
+     private val app=ownerContext.applicationContext
+-    private val wc=app.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null)
++    private val wc=if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.R){
++        val display=app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
++            ?:throw IllegalStateException("Default display unavailable for emergency overlay")
++        app.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null)
++    }else app
+     private val wm=wc.getSystemService(WindowManager::class.java)
+     private val nm=app.getSystemService(NotificationManager::class.java)
+     private val handler=Handler(Looper.getMainLooper())
