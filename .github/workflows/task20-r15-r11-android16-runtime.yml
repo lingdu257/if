@@ -412,11 +412,14 @@ jobs:
                       parts.extend([x.attrib.get('text',''),x.attrib.get('content-desc','')])
                   return ' '.join(parts)
               capture_return=[n for n in nodes if n.attrib.get('package')=='top.jianpushibie.hymnstudio.capturepreview' and n.attrib.get('text')=='申请系统屏幕共享授权']
+              chrome_return=[n for n in nodes if n.attrib.get('package')=='com.android.chrome']
               apps=[n for n in clickable if '联合停止演练' in subtree_text(n) and 'Share your screen with' not in subtree_text(n)]
+              chrome_nodes=[n for n in clickable if subtree_text(n).strip()=='Chrome' or ' Chrome ' in (' '+subtree_text(n)+' ')]
               nexts=[n for n in clickable if n.attrib.get('text','').strip().lower() in {'next','下一步'}]
-              if capture_return: n=capture_return[0];action='ACCEPTED'
+              if capture_return or chrome_return: n=(capture_return or chrome_return)[0];action='ACCEPTED'
               elif starts: n=starts[0];action='START'
               elif apps: n=apps[0];action='APP'
+              elif chrome_nodes: n=chrome_nodes[0];action='APP_CHROME'
               elif nexts: n=nexts[0];action='NEXT'
               else:
                   print('POSITIVE_CONSENT_NODES',[(x.attrib.get('text'),x.attrib.get('content-desc'),x.attrib.get('class'),x.attrib.get('clickable'),x.attrib.get('bounds')) for x in nodes if x.attrib.get('text') or x.attrib.get('content-desc')])
