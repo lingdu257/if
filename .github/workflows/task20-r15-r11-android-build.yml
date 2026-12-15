@@ -65,6 +65,31 @@ jobs:
           patch --batch --forward -p1 < "$GITHUB_WORKSPACE/task20/r15-r11/android16-display-context-fix.patch"
           grep -F 'createDisplayContext(display).createWindowContext' orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
           echo TASK20_ANDROID16_DISPLAY_CONTEXT_FIX_APPLIED
+      - name: Snapshot production source before QA-only instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/task20-r15-r11/android_local"
+          out="$RUNNER_TEMP/task20-r15-r11-output/source-production"
+          mkdir -p "$out/android_local" "$out/host-integration"
+          for module in safety orb orb-preview capture; do
+            if [[ -d "$root/$module/src" ]]; then
+              mkdir -p "$out/android_local/$module"
+              cp -R "$root/$module/src" "$out/android_local/$module/"
+            fi
+            if [[ -f "$root/$module/build.gradle.kts" ]]; then
+              cp "$root/$module/build.gradle.kts" "$out/android_local/$module/"
+            fi
+          done
+          for file in settings.gradle.kts build.gradle.kts gradle.properties README.txt; do
+            [[ ! -f "$root/$file" ]] || cp "$root/$file" "$out/android_local/"
+          done
+          cp -R "$RUNNER_TEMP/task20-r15-r11/host_integration/." "$out/host-integration/" 2>/dev/null || true
+          printf '%s\\n' 'Production candidate: R15 patch + Android 16 display-context fix; before diagnostics and software-codec QA fallback.' > "$out/BUILD_SCOPE.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          test -s "$out/android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"
+          grep -F 'candidate.isHardwareAccelerated()' "$out/android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"
+          echo TASK20_PRODUCTION_SOURCE_SNAPSHOT_READY
       - name: Instrument orb constructor exception without changing behavior
         shell: bash
         run: |
@@ -172,22 +197,32 @@ jobs:
           ])
           print("TASK20_ORB_CAPTURE_DIAGNOSTICS_AND_QA_ONLY_SOFTWARE_ENCODER_ENABLED")
           PY
-      - name: Preserve exact reconstructed R15 R11 source for code-level diagnosis
+      - name: Preserve QA-instrumented source and build configuration
         shell: bash
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/task20-r15-r11/android_local"
-          out="$RUNNER_TEMP/task20-r15-r11-output/source"
-          mkdir -p "$out/orb" "$out/safety" "$out/orb-preview" "$out/capture" "$out/host-integration"
-          cp -R "$root/orb/src/." "$out/orb/"
-          cp -R "$root/safety/src/." "$out/safety/"
-          cp -R "$root/orb-preview/src/." "$out/orb-preview/"
-          cp -R "$root/capture/src/." "$out/capture/"
+          out="$RUNNER_TEMP/task20-r15-r11-output/source-qa"
+          mkdir -p "$out/android_local" "$out/host-integration"
+          for module in safety orb orb-preview capture; do
+            if [[ -d "$root/$module/src" ]]; then
+              mkdir -p "$out/android_local/$module"
+              cp -R "$root/$module/src" "$out/android_local/$module/"
+            fi
+            if [[ -f "$root/$module/build.gradle.kts" ]]; then
+              cp "$root/$module/build.gradle.kts" "$out/android_local/$module/"
+            fi
+          done
+          for file in settings.gradle.kts build.gradle.kts gradle.properties README.txt; do
+            [[ ! -f "$root/$file" ]] || cp "$root/$file" "$out/android_local/"
+          done
           cp -R "$RUNNER_TEMP/task20-r15-r11/host_integration/." "$out/host-integration/" 2>/dev/null || true
-          cp "$root/settings.gradle.kts" "$root/build.gradle.kts" "$root/gradle.properties" "$out/" 2>/dev/null || true
+          printf '%s\\n' 'QA-only source: diagnostics enabled and software AVC fallback enabled for emulator validation; not a production source snapshot.' > "$out/BUILD_SCOPE.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          test -s "$out/android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"
+          grep -F 'QA_ONLY_SOFTWARE_ENCODER_FALLBACK' "$out/android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"
           find "$out" -type f -print | sort
-          test -s "$out/orb-preview"
-          echo TASK20_R15_R11_EXACT_SOURCE_SNAPSHOT_READY
+          echo TASK20_QA_SOURCE_SNAPSHOT_READY
       - name: Add Google-hosted Maven Central fallback for hosted-runner rate limits
         shell: bash
         run: |
@@ -692,6 +727,12 @@ jobs:
           adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection.txt" 2>&1 || true
           timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-status.xml >/dev/null 2>&1 || true
           adb -s emulator-5554 pull /sdcard/task20-positive-status.xml "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
+          if ! grep -Eq '本地编码.*帧数 [1-9][0-9]*' "$RUNNER_TEMP/task20-positive-status.xml"; then
+            echo POSITIVE_CAPTURE_ENCODED_ZERO_FRAMES
+            cat "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
+            exit 1
+          fi
+          echo POSITIVE_CAPTURE_FRAME_OUTPUT_CONFIRMED
           adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-final.png
           adb -s emulator-5554 pull /sdcard/task20-positive-final.png "$RUNNER_TEMP/task20-positive-final.png"
           timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s AndroidRuntime:E Task20OrbDiag:E Task20CaptureDiag:E LocalCaptureService:E > "$RUNNER_TEMP/task20-positive-logcat.txt" 2>&1 || true
@@ -761,6 +802,12 @@ jobs:
           if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-stop-windows.txt"; then echo POSITIVE_SERVICE_ORB_NOT_REMOVED; exit 1; fi
           if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=909' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_CAPTURE_FOREGROUND_NOTIFICATION_NOT_REMOVED; exit 1; fi
           if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=803 tag=hymn-local-orb-' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_ORB_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          if ! grep -Fq 'Media Projection: null' "$RUNNER_TEMP/task20-positive-media-projection.txt"; then
+            echo POSITIVE_MEDIA_PROJECTION_TOKEN_NOT_RELEASED
+            cat "$RUNNER_TEMP/task20-positive-media-projection.txt"
+            exit 1
+          fi
+          echo POSITIVE_MEDIA_PROJECTION_RELEASE_CONFIRMED
           echo TASK20_R15_R12_POSITIVE_CONSENT_SERVICE_AND_EMERGENCY_STOP_OK
       - name: Upload Android 16 runtime evidence
         if: always()
