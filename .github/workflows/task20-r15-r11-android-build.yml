@@ -268,11 +268,17 @@ jobs:
           print('ORB_START_BUTTON_FOUND',b)
           PY
           read -r x y < /tmp/task20-orb-tap.txt
-          adb -s emulator-5554 shell input tap "$x" "$y"
+          set +e
+          adb -s emulator-5554 shell input tap "$x" "$y" > "$RUNNER_TEMP/task20-tap-command.txt" 2>&1
+          tap_rc=$?
+          set -e
+          echo "ORB_START_TAP_EXIT=$tap_rc"
+          cat "$RUNNER_TEMP/task20-tap-command.txt" || true
+          adb devices -l > "$RUNNER_TEMP/task20-adb-after-tap.txt" 2>&1 || true
           sleep 2
+          timeout 10s adb -s emulator-5554 shell screencap -p /sdcard/task20-after-start.png > "$RUNNER_TEMP/task20-screencap-command.txt" 2>&1 || true
+          timeout 10s adb -s emulator-5554 pull /sdcard/task20-after-start.png "$RUNNER_TEMP/task20-after-start.png" >> "$RUNNER_TEMP/task20-screencap-command.txt" 2>&1 || true
           timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$diag" 2>&1 || true
-          adb -s emulator-5554 shell screencap -p /sdcard/task20-after-start.png
-          adb -s emulator-5554 pull /sdcard/task20-after-start.png "$RUNNER_TEMP/task20-after-start.png"
           for i in $(seq 1 20); do
             adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows.txt"
             grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows.txt" && break
@@ -352,6 +358,9 @@ jobs:
           fi
           cp "$RUNNER_TEMP/task20-android-sdk.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-after-start.png" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-tap-command.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-adb-after-tap.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-screencap-command.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-emulator.log" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-orb-ui.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-orb-visible.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
