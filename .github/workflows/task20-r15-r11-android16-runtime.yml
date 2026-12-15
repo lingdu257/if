@@ -69,7 +69,7 @@ jobs:
             adb -s emulator-5554 shell dumpsys window windows > "$evidence/windows-final.txt" 2>&1
             adb -s emulator-5554 shell dumpsys notification --noredact > "$evidence/notifications-final.txt" 2>&1
             cp "$log" "$evidence/emulator.log" 2>/dev/null
-            for f in task20-orb-ui.xml task20-orb-visible.xml task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
+            for f in task20-orb-ui.xml task20-overlay-settings.xml task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
               cp "$RUNNER_TEMP/$f" "$evidence/$f" 2>/dev/null
             done
             adb -s emulator-5554 emu kill >/dev/null 2>&1
@@ -92,15 +92,58 @@ jobs:
           adb -s emulator-5554 shell getprop ro.build.version.sdk | tee "$evidence/android-sdk.txt"
           grep -Fx 36 "$evidence/android-sdk.txt"
 
-          # Orb preview: explicit local start, verify overlay + backup notification, then tap emergency orb.
+          # Orb preview: grant special overlay access through Android Settings as a simulated user.
           adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/orb-preview-debug.apk"
           orb_pkg='top.jianpushibie.hymnstudio.orbpreview'
-          adb -s emulator-5554 shell appops set "$orb_pkg" SYSTEM_ALERT_WINDOW allow
           adb -s emulator-5554 shell pm grant "$orb_pkg" android.permission.POST_NOTIFICATIONS
           adb -s emulator-5554 shell am start -W -n "$orb_pkg/top.jianpushibie.hymnstudio.orb.DemoActivity"
           sleep 2
           adb -s emulator-5554 shell screencap -p /sdcard/capture-main.png
           adb -s emulator-5554 pull /sdcard/capture-main.png "$RUNNER_TEMP/capture-main.png"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-ui.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-orb-ui.xml "$RUNNER_TEMP/task20-orb-ui.xml"
+          python3 - "$RUNNER_TEMP/task20-orb-ui.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='允许显示悬浮窗']
+          if not nodes: raise SystemExit('OVERLAY_PERMISSION_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-overlay-settings-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}')
+          print('OVERLAY_PERMISSION_BUTTON_FOUND',b)
+          PY
+          read -r px py < /tmp/task20-overlay-settings-tap.txt
+          adb -s emulator-5554 shell input tap "$px" "$py"
+          sleep 2
+          adb -s emulator-5554 shell uiautomator dump /sdcard/task20-overlay-settings.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-overlay-settings.xml "$RUNNER_TEMP/task20-overlay-settings.xml"
+          python3 - "$RUNNER_TEMP/task20-overlay-settings.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if 'Switch' in n.attrib.get('class','') and n.attrib.get('checkable')=='true']
+          if not nodes:
+              nodes=[n for n in root.iter('node') if any(t in n.attrib.get('text','').lower() for t in ('display over other apps','显示在其他应用','悬浮窗'))]
+          if not nodes:
+              print(open(sys.argv[1],encoding='utf-8').read())
+              raise SystemExit('OVERLAY_SETTINGS_SWITCH_NOT_FOUND')
+          n=nodes[0]
+          if n.attrib.get('checked','false').lower()!='true':
+              b=n.attrib.get('bounds','')
+              x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+              open('/tmp/task20-overlay-switch-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}')
+              print('OVERLAY_SETTINGS_SWITCH_TAP_REQUIRED',b,n.attrib)
+          else:
+              open('/tmp/task20-overlay-switch-tap.txt','w').write('0 0')
+              print('OVERLAY_SETTINGS_ALREADY_ENABLED')
+          PY
+          read -r tx ty < /tmp/task20-overlay-switch-tap.txt
+          if [[ "$tx" != 0 || "$ty" != 0 ]]; then adb -s emulator-5554 shell input tap "$tx" "$ty"; fi
+          sleep 2
+          adb -s emulator-5554 shell input keyevent 4
+          sleep 1
+          adb -s emulator-5554 shell appops get "$orb_pkg" SYSTEM_ALERT_WINDOW | tee "$RUNNER_TEMP/task20-overlay-appops.txt"
+          grep -Eqi 'SYSTEM_ALERT_WINDOW:.*allow|SYSTEM_ALERT_WINDOW.*allow' "$RUNNER_TEMP/task20-overlay-appops.txt"
+          adb -s emulator-5554 shell pm grant "$orb_pkg" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell appops get "$orb_pkg" POST_NOTIFICATION | tee "$RUNNER_TEMP/task20-notification-appops.txt" || true
           adb -s emulator-5554 shell uiautomator dump /sdcard/task20-orb-ui.xml >/dev/null
           adb -s emulator-5554 pull /sdcard/task20-orb-ui.xml "$RUNNER_TEMP/task20-orb-ui.xml"
           python3 - "$RUNNER_TEMP/task20-orb-ui.xml" <<'PY'
