@@ -247,7 +247,6 @@ jobs:
         run: |
           set -euo pipefail
           diag="$RUNNER_TEMP/task20-orb-diag-logcat.txt"
-          trap 'timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$diag" 2>&1 || true' ERR
           adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/orb-preview-debug.apk"
           pkg='top.jianpushibie.hymnstudio.orbpreview'
           adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
@@ -268,17 +267,20 @@ jobs:
           print('ORB_START_BUTTON_FOUND',b)
           PY
           read -r x y < /tmp/task20-orb-tap.txt
-          set +e
-          adb -s emulator-5554 shell input tap "$x" "$y" > "$RUNNER_TEMP/task20-tap-command.txt" 2>&1
-          tap_rc=$?
-          set -e
-          echo "ORB_START_TAP_EXIT=$tap_rc"
-          cat "$RUNNER_TEMP/task20-tap-command.txt" || true
+          : > "$RUNNER_TEMP/task20-tap-command.txt"
+          if adb -s emulator-5554 shell input tap "$x" "$y" > "$RUNNER_TEMP/task20-tap-command.txt" 2>&1; then
+            echo ORB_START_TAP_EXIT=0
+          else
+            tap_rc=$?
+            echo "ORB_START_TAP_EXIT=$tap_rc"
+          fi
           adb devices -l > "$RUNNER_TEMP/task20-adb-after-tap.txt" 2>&1 || true
           sleep 2
           timeout 10s adb -s emulator-5554 shell screencap -p /sdcard/task20-after-start.png > "$RUNNER_TEMP/task20-screencap-command.txt" 2>&1 || true
           timeout 10s adb -s emulator-5554 pull /sdcard/task20-after-start.png "$RUNNER_TEMP/task20-after-start.png" >> "$RUNNER_TEMP/task20-screencap-command.txt" 2>&1 || true
           timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$diag" 2>&1 || true
+          echo TASK20_ORB_TAP_DIAGNOSTICS_CAPTURED
+          cat "$RUNNER_TEMP/task20-tap-command.txt" "$RUNNER_TEMP/task20-adb-after-tap.txt" "$RUNNER_TEMP/task20-screencap-command.txt" "$diag" 2>/dev/null || true
           for i in $(seq 1 20); do
             adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows.txt"
             grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows.txt" && break
@@ -351,11 +353,8 @@ jobs:
           set -euo pipefail
           diag="$RUNNER_TEMP/task20-orb-diag-logcat.txt"
           mkdir -p "$RUNNER_TEMP/task20-r15-r11-runtime-evidence"
-          if [[ -s "$diag" ]]; then
-            cat "$diag"
-            cp "$diag" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/orb-constructor-logcat.txt"
-            if grep -Fq 'FATAL EXCEPTION' "$diag"; then exit 1; fi
-          fi
+          cp "$diag" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/orb-constructor-logcat.txt" 2>/dev/null || true
+          if grep -Fq 'FATAL EXCEPTION' "$diag" 2>/dev/null; then cat "$diag"; exit 1; fi
           cp "$RUNNER_TEMP/task20-android-sdk.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-after-start.png" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-tap-command.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
