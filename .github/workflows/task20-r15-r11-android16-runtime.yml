@@ -428,6 +428,11 @@ jobs:
             read -r action ax ay < /tmp/task20-positive-action.txt
             if [[ "$action" == ACCEPTED ]]; then accepted=1; echo POSITIVE_CAPTURE_ACTIVITY_RETURNED_AFTER_SYSTEM_CONSENT; break; fi
             adb -s emulator-5554 shell input tap "$ax" "$ay"
+            if [[ "$action" == APP_HYMN ]]; then
+              accepted=1
+              echo POSITIVE_USER_SELECTED_HYMN_STUDIO_LOCAL_TEST_APP_AS_CAPTURE_TARGET
+              break
+            fi
             if [[ "$action" == START ]]; then accepted=1; break; fi
             sleep 2
           done
