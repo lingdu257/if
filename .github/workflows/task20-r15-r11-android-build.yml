@@ -164,7 +164,12 @@ jobs:
                'ownedLaunch=LocalCaptureService.markLaunching();launched=true;i.putExtra("launch",ownedLaunch);android.util.Log.e("Task20CaptureDiag","CAPTURE_START_FOREGROUND_SERVICE launch="+ownedLaunch+" dimensions="+b.width()+"x"+b.height());startForegroundService(i);android.util.Log.e("Task20CaptureDiag","CAPTURE_START_FOREGROUND_SERVICE_RETURNED");',
                "CAPTURE_START_FOREGROUND_SERVICE")
           ])
-          print("TASK20_ORB_AND_CAPTURE_DIAGNOSTICS_ENABLED")
+          edit("capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java",[
+              ('if(!candidate.isEncoder()||!candidate.isHardwareAccelerated())continue;',
+               'if(!candidate.isEncoder()||!java.util.Arrays.asList(candidate.getSupportedTypes()).contains(MediaFormat.MIMETYPE_VIDEO_AVC))continue;\n            if(!candidate.isHardwareAccelerated())android.util.Log.e("Task20CaptureDiag","QA_ONLY_SOFTWARE_ENCODER_FALLBACK name="+candidate.getName());',
+               "QA_ONLY_SOFTWARE_ENCODER_FALLBACK")
+          ])
+          print("TASK20_ORB_CAPTURE_DIAGNOSTICS_AND_QA_ONLY_SOFTWARE_ENCODER_ENABLED")
           PY
       - name: Preserve exact reconstructed R15 R11 source for code-level diagnosis
         shell: bash
@@ -242,7 +247,7 @@ jobs:
       - name: Upload local-only QA build outputs
         uses: actions/upload-artifact@v4
         with:
-          name: Task20-R15-R11-Android-QA
+          name: Task20-R15-R12-Android16-QA-SOFTWARE-CODEC
           path: ${{ runner.temp }}/task20-r15-r11-output/
           if-no-files-found: error
           retention-days: 7
