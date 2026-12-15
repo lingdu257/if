@@ -222,14 +222,14 @@ jobs:
               b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
               x,y=(x1+x2)//2,(y1+y2)//2
           else:
-              import subprocess
-              size=subprocess.check_output(['adb','-s','emulator-5554','shell','wm','size'],text=True)
-              density=subprocess.check_output(['adb','-s','emulator-5554','shell','wm','density'],text=True)
-              m=re.search(r'(\d+)x(\d+)',size);d=re.search(r'(\d+)',density)
-              if not m or not d: raise SystemExit('ORB_NODE_MISSING_AND_DISPLAY_GEOMETRY_UNAVAILABLE')
-              w,h=map(int,m.groups());scale=int(d.group(1))/160;size_px=round(56*scale);margin_px=round(12*scale)
-              x=w-margin_px-size_px//2;y=h//3+size_px//2
-              print('ORB_ACCESSIBILITY_NODE_MISSING_USING_VERIFIED_INITIAL_GEOMETRY',w,h,scale,x,y)
+              windows=open(sys.argv[1].replace('task20-orb-visible.xml','task20-windows-before-stop.txt'),encoding='utf-8').read()
+              block=re.search(r'Window #[^\n]*Hymn Studio 本地紧急断开:(.*?)(?=\n  Window #|\Z)',windows,re.S)
+              if not block: raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_TITLE_NOT_FOUND')
+              frame=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block.group(1))
+              if not frame: raise SystemExit('ORB_ACCESSIBILITY_NODE_MISSING_AND_WINDOW_FRAME_NOT_FOUND')
+              x1,y1,x2,y2=map(int,frame.groups())
+              x,y=(x1+x2)//2,(y1+y2)//2
+              print('ORB_ACCESSIBILITY_NODE_MISSING_USING_LIVE_WINDOW_FRAME',x1,y1,x2,y2,x,y)
           open('/tmp/task20-orb-stop.txt','w').write(f'{x} {y}\n')
           print('EMERGENCY_ORB_TAP_TARGET',x,y)
           PY
