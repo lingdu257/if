@@ -558,8 +558,8 @@ jobs:
           root=ET.parse(sys.argv[1]).getroot()
           nodes=[n for n in root.iter('node') if n.attrib.get('text')=='屏幕本地编码演练' and n.attrib.get('clickable')=='true']
           if not nodes: raise SystemExit('HOSTPREVIEW_CAPTURE_ENTRY_NOT_FOUND')
-          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\\d+',b))
-          open('/tmp/task20-hostpreview-capture-entry.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-hostpreview-capture-entry.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
           print('HOSTPREVIEW_CAPTURE_ENTRY_FOUND',b)
           PY
           read -r hpx hpy < /tmp/task20-hostpreview-capture-entry.txt

@@ -10,7 +10,7 @@ bt="$sdk/build-tools/34.0.0"
 platform="$sdk/platforms/android-34/android.jar"
 lambda="$bt/core-lambda-stubs.jar"
 for f in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner" "$lambda"; do test -s "$f"; done
-for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do test -s "$f"; done
+for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do test -s "$f"; done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tool" "$work/merged" "$work/generated" "$work/classes" "$work/dex" "$out"
@@ -43,22 +43,39 @@ local=pkg+".permission.LOCAL_STOP"
 E.SubElement(root,"permission",{a("name"):local,a("protectionLevel"):"signature"})
 E.SubElement(root,"uses-permission",{a("name"):local})
 app=E.SubElement(root,"application",{a("label"):"Hymn 本地联合演练",a("allowBackup"):"false",a("theme"):"@android:style/Theme.Material.Light.NoActionBar"})
-for mod,m in (("orb",orb),("capture",cap)):
-    for c in m.find("application"):
-        assert c.tag in ("activity","service"),c.tag
-        name=c.get(a("name"))
-        if name.startswith("."): name="top.jianpushibie.hymnstudio."+mod+name
-        c.set(a("name"),name); c.set(a("exported"),"false")
-        assert c.get(a("process")) is None,(name,c.get(a("process")))
-        for f in list(c):
-            assert f.tag=="intent-filter",(name,f.tag)
-            c.remove(f)
-        app.append(c)
+# Declare the preview components explicitly. This avoids depending on the
+# presence/shape of an <application> node in reconstructed library manifests.
+# Only these allow-listed components are packaged; no module launcher filters
+# or exported component surfaces are inherited.
+component_specs = [
+    ("activity", "top.jianpushibie.hymnstudio.orb.DemoActivity",
+     {"configChanges": "orientation|screenSize|keyboardHidden"}),
+    ("activity", "top.jianpushibie.hymnstudio.capture.CaptureDemoActivity",
+     {"configChanges": "orientation|screenSize|keyboardHidden"}),
+    ("service", "top.jianpushibie.hymnstudio.capture.LocalCaptureService",
+     {"foregroundServiceType": "mediaProjection"}),
+]
+for kind, name, extra in component_specs:
+    attrs = {a("name"): name, a("exported"): "false"}
+    for key, value in extra.items():
+        attrs[a(key)] = value
+    E.SubElement(app, kind, attrs)
 entry=E.SubElement(app,"activity",{a("name"):"top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity",a("exported"):"true"})
 f=E.SubElement(entry,"intent-filter")
 E.SubElement(f,"action",{a("name"):"android.intent.action.MAIN"})
 E.SubElement(f,"category",{a("name"):"android.intent.category.LAUNCHER"})
-assert len(app.findall("activity"))==3 and len(app.findall("service"))==1
+expected_activities = {
+    "top.jianpushibie.hymnstudio.orb.DemoActivity",
+    "top.jianpushibie.hymnstudio.capture.CaptureDemoActivity",
+    "top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity",
+}
+expected_services = {"top.jianpushibie.hymnstudio.capture.LocalCaptureService"}
+actual_activities = {x.get(a("name")) for x in app.findall("activity")}
+actual_services = {x.get(a("name")) for x in app.findall("service")}
+assert actual_activities == expected_activities, (actual_activities, expected_activities)
+assert actual_services == expected_services, (actual_services, expected_services)
+assert all(x.get(a("exported")) == "false" for x in app.findall("activity") if x.get(a("name")) != "top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity")
+assert all(x.get(a("exported")) == "false" for x in app.findall("service"))
 out.parent.mkdir(parents=True,exist_ok=True)
 E.ElementTree(root).write(out,encoding="utf-8",xml_declaration=True)
 print("TASK20_HOSTPREVIEW_MANIFEST_OK",len(app.findall("activity")),len(app.findall("service")))
