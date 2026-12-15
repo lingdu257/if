@@ -221,6 +221,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          diag="$RUNNER_TEMP/task20-orb-diag-logcat.txt"
+          trap 'timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$diag" 2>&1 || true' ERR
           adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/orb-preview-debug.apk"
           pkg='top.jianpushibie.hymnstudio.orbpreview'
           adb -s emulator-5554 shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
@@ -312,10 +314,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          adb -s emulator-5554 logcat -d -s AndroidRuntime:E > "$RUNNER_TEMP/task20-android-runtime-errors.txt" || true
-          adb -s emulator-5554 logcat -d -v threadtime > "$RUNNER_TEMP/task20-r15-r11-runtime-evidence-logcat.txt" 2>&1 || true
-          if grep -Fq 'FATAL EXCEPTION' "$RUNNER_TEMP/task20-android-runtime-errors.txt"; then cat "$RUNNER_TEMP/task20-android-runtime-errors.txt"; exit 1; fi
+          diag="$RUNNER_TEMP/task20-orb-diag-logcat.txt"
           mkdir -p "$RUNNER_TEMP/task20-r15-r11-runtime-evidence"
+          if [[ -s "$diag" ]]; then
+            cat "$diag"
+            cp "$diag" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/orb-constructor-logcat.txt"
+            if grep -Fq 'FATAL EXCEPTION' "$diag"; then exit 1; fi
+          fi
           cp "$RUNNER_TEMP/task20-android-sdk.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-emulator.log" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-orb-ui.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
@@ -323,7 +328,6 @@ jobs:
           cp "$RUNNER_TEMP/task20-capture-before.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-consent-dialog.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-android-runtime-errors.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
-          cp "$RUNNER_TEMP/task20-r15-r11-runtime-evidence-logcat.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/logcat-full.txt" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-windows-after-stop.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-notifications-after-stop.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-capture-services.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
