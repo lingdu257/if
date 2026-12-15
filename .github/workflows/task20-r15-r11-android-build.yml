@@ -124,7 +124,47 @@ jobs:
                '}catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONTROLLER_SHOW_EXCEPTION",e);stop();false}\n        }\n    }\n    fun moveTo',
                "ORB_CONTROLLER_SHOW_CATCH")
           ])
-          print("TASK20_ORB_START_AND_SURFACE_DIAGNOSTICS_ENABLED")
+          edit("capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java",[
+              ('@Override public int onStartCommand(Intent i,int flags,int id){',
+               '@Override public int onStartCommand(Intent i,int flags,int id){\n        android.util.Log.e("Task20CaptureDiag","CAPTURE_ON_START_COMMAND action="+(i==null?"null":i.getAction())+" flags="+flags+" id="+id+" mainThread="+(Looper.myLooper()==Looper.getMainLooper()));',
+               "CAPTURE_ON_START_COMMAND"),
+              ('startForeground(909,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);foreground=true;',
+               'android.util.Log.e("Task20CaptureDiag","CAPTURE_BEFORE_START_FOREGROUND");startForeground(909,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);foreground=true;android.util.Log.e("Task20CaptureDiag","CAPTURE_FOREGROUND_STARTED");',
+               "CAPTURE_FOREGROUND_STARTED"),
+              ('private void begin(Intent consent){\n        if(fence.stopped())return;',
+               'private void begin(Intent consent){\n        android.util.Log.e("Task20CaptureDiag","CAPTURE_BEGIN_ENTER worker="+(Looper.myLooper()!=Looper.getMainLooper()));\n        if(fence.stopped())return;',
+               "CAPTURE_BEGIN_ENTER"),
+              ('projection=getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,consent);\n            if(projection==null)throw new IllegalStateException("no projection");',
+               'projection=getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,consent);\n            android.util.Log.e("Task20CaptureDiag","CAPTURE_PROJECTION_ACQUIRED="+(projection!=null));\n            if(projection==null)throw new IllegalStateException("no projection");',
+               "CAPTURE_PROJECTION_ACQUIRED"),
+              ('CapturePolicy.Size size=prepareEncoder(width,height,fps);',
+               'android.util.Log.e("Task20CaptureDiag","CAPTURE_ENCODER_PREPARE width="+width+" height="+height+" fps="+fps+" tier="+tier);CapturePolicy.Size size=prepareEncoder(width,height,fps);android.util.Log.e("Task20CaptureDiag","CAPTURE_ENCODER_READY size="+size+" codec="+(codec==null?"null":codec.getName()));',
+               "CAPTURE_ENCODER_READY"),
+              ('display=projection.createVirtualDisplay("Hymn local exercise",size.width,size.height,dpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,work);',
+               'display=projection.createVirtualDisplay("Hymn local exercise",size.width,size.height,dpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,work);android.util.Log.e("Task20CaptureDiag","CAPTURE_VIRTUAL_DISPLAY_CREATED="+(display!=null));',
+               "CAPTURE_VIRTUAL_DISPLAY_CREATED"),
+              ('}catch(Exception e){requestStop("采集初始化失败（未继续）");}',
+               '}catch(Exception e){android.util.Log.e("Task20CaptureDiag","CAPTURE_BEGIN_EXCEPTION",e);requestStop("采集初始化失败（未继续）");}',
+               "CAPTURE_BEGIN_EXCEPTION"),
+              ('@Override public void onCapturedContentVisibilityChanged(boolean visible){if(!visible)requestStop("共享内容已不可见");}',
+               '@Override public void onCapturedContentVisibilityChanged(boolean visible){android.util.Log.e("Task20CaptureDiag","CAPTURE_CONTENT_VISIBILITY visible="+visible);if(!visible)requestStop("共享内容已不可见");}',
+               "CAPTURE_CONTENT_VISIBILITY"),
+              ('private synchronized void requestStop(String why){\n        boolean first=stopBridge!=null?stopBridge.stopLocally():(fence!=null&&fence.stop());',
+               'private synchronized void requestStop(String why){\n        android.util.Log.e("Task20CaptureDiag","CAPTURE_REQUEST_STOP reason="+why+" mainThread="+(Looper.myLooper()==Looper.getMainLooper())+" started="+started+" foreground="+foreground);\n        boolean first=stopBridge!=null?stopBridge.stopLocally():(fence!=null&&fence.stop());',
+               "CAPTURE_REQUEST_STOP"),
+              ('for(MediaCodecInfo candidate:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()){',
+               'for(MediaCodecInfo candidate:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()){\n            if(candidate.isEncoder())android.util.Log.e("Task20CaptureDiag","ENCODER_CANDIDATE name="+candidate.getName()+" hardware="+candidate.isHardwareAccelerated()+" types="+java.util.Arrays.toString(candidate.getSupportedTypes()));',
+               "ENCODER_CANDIDATE")
+          ])
+          edit("capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java",[
+              ('@Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);',
+               '@Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);android.util.Log.e("Task20CaptureDiag","CAPTURE_ACTIVITY_RESULT req="+req+" pending="+pendingConsent+" result="+result+" resultOk="+(result==RESULT_OK)+" data="+(data!=null)+" restored="+restoredActivity);',
+               "CAPTURE_ACTIVITY_RESULT"),
+              ('ownedLaunch=LocalCaptureService.markLaunching();launched=true;i.putExtra("launch",ownedLaunch);startForegroundService(i);',
+               'ownedLaunch=LocalCaptureService.markLaunching();launched=true;i.putExtra("launch",ownedLaunch);android.util.Log.e("Task20CaptureDiag","CAPTURE_START_FOREGROUND_SERVICE launch="+ownedLaunch+" dimensions="+b.width()+"x"+b.height());startForegroundService(i);android.util.Log.e("Task20CaptureDiag","CAPTURE_START_FOREGROUND_SERVICE_RETURNED");',
+               "CAPTURE_START_FOREGROUND_SERVICE")
+          ])
+          print("TASK20_ORB_AND_CAPTURE_DIAGNOSTICS_ENABLED")
           PY
       - name: Preserve exact reconstructed R15 R11 source for code-level diagnosis
         shell: bash
