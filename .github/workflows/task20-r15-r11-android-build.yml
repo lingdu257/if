@@ -72,7 +72,7 @@ jobs:
               p.write_text(s)
           edit("orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt",[
               ('try{val next=AndroidEmergencyOrb(this,fence);orb=next;if(!next.start())Toast.makeText(this,"安全入口不可用，已停止演练",Toast.LENGTH_LONG).show()}',
-               'try{val next=AndroidEmergencyOrb(this,fence);orb=next;val started=next.start();if(!started){android.util.Log.e("Task20OrbDiag","ORB_START_RETURNED_FALSE overlay="+Settings.canDrawOverlays(this));Toast.makeText(this,"安全入口不可用，已停止演练",Toast.LENGTH_LONG).show()}',
+               'try{val next=AndroidEmergencyOrb(this,fence);orb=next;if(!next.start()){android.util.Log.e("Task20OrbDiag","ORB_START_RETURNED_FALSE overlay="+Settings.canDrawOverlays(this));Toast.makeText(this,"安全入口不可用，已停止演练",Toast.LENGTH_LONG).show()}}',
                "DEMO_ACTIVITY_START_RESULT"),
               ('catch(e:Exception){fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}',
                'catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONSTRUCTOR_FAILED",e);fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}',
