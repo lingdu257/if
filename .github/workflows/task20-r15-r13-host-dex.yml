@@ -125,7 +125,8 @@ jobs:
           JS
           cp "$out/R.java" "$out/metadata/R.java"
           cp "$bt/aapt2" "$out/tools/aapt2"
-          file "$bt/aapt2" > "$out/tools/aapt2.file.txt"\n          ldd "$bt/aapt2" > "$out/tools/aapt2.ldd.txt" 2>&1 || true
+          ls -l "$bt/aapt2" > "$out/tools/aapt2.file.txt"
+          ldd "$bt/aapt2" > "$out/tools/aapt2.ldd.txt" 2>&1 || true
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$out/metadata/CaptureDemoActivity.java"
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java" "$out/metadata/LocalCaptureService.java"
           printf '%s\n' 'DEX payload only; not a complete APK. Host resources must retain IDs 0x7f08056a and 0x7f08056b. Kotlin stdlib is expected from the existing host APK and is deliberately not bundled.' > "$out/BUILD_SCOPE.txt"
