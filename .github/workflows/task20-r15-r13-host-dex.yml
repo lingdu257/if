@@ -47,6 +47,7 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/r15-r11.patch"
           cd "$base/android_local"
           patch --batch --forward -p1 < "$GITHUB_WORKSPACE/task20/r15-r11/android16-display-context-fix.patch"
+          patch --batch --forward -p1 < "$GITHUB_WORKSPACE/task20/r15-r11/kotlin-stdlib-compat.patch"
           test -s safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java
           test -s orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
           test -s capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java
@@ -129,7 +130,7 @@ jobs:
           ldd "$bt/aapt2" > "$out/tools/aapt2.ldd.txt" 2>&1 || true
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$out/metadata/CaptureDemoActivity.java"
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java" "$out/metadata/LocalCaptureService.java"
-          printf '%s\n' 'DEX payload only; not a complete APK. Host resources must retain IDs 0x7f08056a and 0x7f08056b. Kotlin stdlib is expected from the existing host APK and is deliberately not bundled.' > "$out/BUILD_SCOPE.txt"
+          printf '%s\n' 'DEX payload only; not a complete APK. Host resources must retain IDs 0x7f08056a and 0x7f08056b. Kotlin stdlib is expected from the existing host APK; Kotlin extension calls were adapted to the host 1.7-era facade layout and stdlib is deliberately not bundled.' > "$out/BUILD_SCOPE.txt"
           (cd "$out" && sha256sum task20-native-host-classes.jar dex/classes.dex AndroidManifest.additions.xml HostLaunchBridge.js R.java BUILD_SCOPE.txt tools/aapt2 tools/aapt2.file.txt tools/aapt2.ldd.txt > SHA256SUMS.txt)
           mkdir -p "$RUNNER_TEMP/task20-r15-r13-payload"
           cp -R "$out/." "$RUNNER_TEMP/task20-r15-r13-payload/"
