@@ -1,29 +1,50 @@
-# Task20 R15 R13 — APK 合并核验报告
-
-## 输出
-- 文件：`HymnStudio_V52_Task20_R15_R13_HOST_QA_UNSIGNED.apk`
-- 类型：未签名 QA 候选 APK，不是正式发布包。
-- 包名：`top.jianpushibie.hymnstudio.autox`
-- versionCode：`24`
-- versionName：`1.0.23-task20-r15-r12-qa`
-
-## 合并内容
-- 原 V23 APK 的 5 个 DEX 文件逐字节保留。
-- 新增 `classes6.dex`（SHA-256：`2da675f33823a5eb8c6387cf674ccbf95a4cf79dbb31fd07aaf19c7dee82d574`），包含 73 个 R15 R12 原生类。
-- 更新 `assets/project/待定1.js`（959070 bytes，SHA-256：`ff9239045c95f9754ac28fa5293c8d0901deb9443e394f83733244a3327e283b`）。
-- 更新 `assets/project/project.json` 版本信息。
-- 二进制 Manifest 新增一个签名级本地停止权限、一个非导出授权 Activity、一个非导出采集前台 Service。
-- 使用 V23 原有资源 ID `0x7f08056a`、`0x7f08056b`，未重建资源表。
-
-## 自动核验
-- ZIP 完整性：通过。
-- 原 5 个 DEX 文件一致性：通过。
-- 新 DEX 与宿主 31,532 个类的唯一性检查：无重复。
-- AutoX JS / project.json 嵌入一致性：通过。
-- Manifest 二进制 XML chunk 边界与新增组件结构：通过。
-
-## 未完成 / 限制
-- APK 未签名，不能直接安装；必须使用项目原有签名身份签名。
-- 尚未在 Android 16 真机从 V52 主程序点击入口运行；本包只完成了源码和 DEX 合并。
-- MediaProjection 的共享范围由 Android 系统授权界面与用户选择决定；应用不能在代码中强制用户只选择单个应用窗口。当前页面提示优先选择本应用窗口；如系统不提供该选项，应取消。
-- 远端观看、音频传输、远程输入、WebRTC、自动重连仍未实现。
+--- a/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
++++ b/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
+@@ -14,7 +14,6 @@
+ import java.util.concurrent.CountDownLatch
+ import java.util.concurrent.TimeUnit
+ import java.util.concurrent.atomic.AtomicBoolean
+-import kotlin.math.roundToInt
+ 
+ /**
+  * Service-owned local emergency overlay. It accepts application/service Context,
+@@ -47,11 +46,11 @@
+     }
+ 
+     private val density=wc.resources.displayMetrics.density
+-    private fun dp(v:Int)=(v*density).roundToInt().coerceAtLeast(1)
++    private fun dp(v:Int):Int { val px=Math.round(v*density); return if(px<1) 1 else px }
+     private val size=dp(56)
+     private val geom=OrbGeometry(size,dp(8))
+     private val controller=OrbController(fence,this,geom)
+-    private val touch=LocalTouch(ViewConfiguration.get(wc).scaledTouchSlop.coerceAtLeast(1))
++    private val touch=LocalTouch(if(ViewConfiguration.get(wc).scaledTouchSlop<1) 1 else ViewConfiguration.get(wc).scaledTouchSlop)
+     private val tag="hymn-local-orb-${UUID.randomUUID()}"
+     private val action="${app.packageName}.LOCAL_STOP.${UUID.randomUUID()}"
+     private val channel="hymn_local_emergency_stop"
+@@ -208,7 +207,7 @@
+                 MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;dragStart=controller.position?:position;touch.down(sx,sy);true}
+                 MotionEvent.ACTION_POINTER_DOWN->{touch.cancel();true}
+                 MotionEvent.ACTION_MOVE->{if(e.pointerCount==1&&touch.move(e.rawX,e.rawY)){
+-                    try{if(!controller.moveTo(Point(dragStart.x+(e.rawX-sx).roundToInt(),dragStart.y+(e.rawY-sy).roundToInt()),bounds()))stop()}catch(ex:Exception){stop()}
++                    try{if(!controller.moveTo(Point(dragStart.x+Math.round(e.rawX-sx),dragStart.y+Math.round(e.rawY-sy)),bounds()))stop()}catch(ex:Exception){stop()}
+                 };true}
+                 MotionEvent.ACTION_UP->{if(touch.up(e.rawX,e.rawY)==LocalTouch.End.TAP)v.performClick();true}
+                 MotionEvent.ACTION_CANCEL->{touch.cancel();true}
+--- a/orb/src/main/java/top/jianpushibie/hymnstudio/orb/OrbModel.kt
++++ b/orb/src/main/java/top/jianpushibie/hymnstudio/orb/OrbModel.kt
+@@ -13,7 +13,13 @@
+     fun fits(b:Bounds)=b.right.toLong()-b.left>=sizePx.toLong()+2L*marginPx && b.bottom.toLong()-b.top>=sizePx.toLong()+2L*marginPx
+     fun clamp(p:Point,b:Bounds):Point {
+         require(fits(b))
+-        return Point(p.x.coerceIn(b.left+marginPx,b.right-marginPx-sizePx),p.y.coerceIn(b.top+marginPx,b.bottom-marginPx-sizePx))
++        val minX=b.left+marginPx
++        val maxX=b.right-marginPx-sizePx
++        val minY=b.top+marginPx
++        val maxY=b.bottom-marginPx-sizePx
++        val x=if(p.x<minX)minX else if(p.x>maxX)maxX else p.x
++        val y=if(p.y<minY)minY else if(p.y>maxY)maxY else p.y
++        return Point(x,y)
+     }
+     fun initial(b:Bounds)=clamp(Point(b.right-marginPx-sizePx,b.top+(b.bottom-b.top)/3),b)
+ }
