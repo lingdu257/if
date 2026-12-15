@@ -247,14 +247,15 @@ jobs:
             sleep 1
           done
           if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows-after-stop.txt"; then echo ORB_WINDOW_NOT_REMOVED; exit 1; fi
+          active_notification_pattern='NotificationRecord.*pkg=top.jianpushibie.hymnstudio.orbpreview.*id=803 tag=hymn-local-orb-'
           for i in $(seq 1 20); do
             adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-notifications-after-stop.txt"
-            if ! grep -Fq 'Hymn Studio 紧急断开' "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then break; fi
+            if ! grep -Eq "$active_notification_pattern" "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then break; fi
             sleep 1
           done
-          if grep -Fq 'Hymn Studio 紧急断开' "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then
-            echo ORB_STOP_NOTIFICATION_NOT_REMOVED_AFTER_20S
-            grep -n -A12 -B4 'Hymn Studio 紧急断开' "$RUNNER_TEMP/task20-notifications-after-stop.txt" || true
+          if grep -Eq "$active_notification_pattern" "$RUNNER_TEMP/task20-notifications-after-stop.txt"; then
+            echo ORB_STOP_ACTIVE_NOTIFICATION_RECORD_REMAINS
+            grep -E "$active_notification_pattern" "$RUNNER_TEMP/task20-notifications-after-stop.txt" || true
             exit 1
           fi
           adb -s emulator-5554 shell screencap -p /sdcard/orb-stopped.png
