@@ -55,6 +55,20 @@ jobs:
           test -s android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java
           test -s host_integration/AndroidManifest.additions.xml
           echo R15_R11_SOURCE_RECONSTRUCTION_OK
+      - name: Instrument orb constructor exception without changing behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("$RUNNER_TEMP/task20-r15-r11/android_local/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt")
+          s=p.read_text()
+          old='catch(e:Exception){fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}'
+          new='catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_CONSTRUCTOR_FAILED",e);fence.stop();Toast.makeText(this,"安全入口创建失败",Toast.LENGTH_LONG).show()}'
+          if s.count(old)!=1: raise SystemExit("DEMO_ACTIVITY_CATCH_ANCHOR_MISMATCH")
+          p.write_text(s.replace(old,new))
+          print("TASK20_ORB_CONSTRUCTOR_EXCEPTION_LOGGING_ENABLED")
+          PY
       - name: Preserve exact reconstructed R15 R11 source for code-level diagnosis
         shell: bash
         run: |
@@ -298,6 +312,7 @@ jobs:
         run: |
           set -euo pipefail
           adb -s emulator-5554 logcat -d -s AndroidRuntime:E > "$RUNNER_TEMP/task20-android-runtime-errors.txt" || true
+          adb -s emulator-5554 logcat -d -v threadtime > "$RUNNER_TEMP/task20-r15-r11-runtime-evidence-logcat.txt" 2>&1 || true
           if grep -Fq 'FATAL EXCEPTION' "$RUNNER_TEMP/task20-android-runtime-errors.txt"; then cat "$RUNNER_TEMP/task20-android-runtime-errors.txt"; exit 1; fi
           mkdir -p "$RUNNER_TEMP/task20-r15-r11-runtime-evidence"
           cp "$RUNNER_TEMP/task20-android-sdk.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
@@ -307,6 +322,7 @@ jobs:
           cp "$RUNNER_TEMP/task20-capture-before.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-consent-dialog.xml" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-android-runtime-errors.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/task20-r15-r11-runtime-evidence-logcat.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/logcat-full.txt" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-windows-after-stop.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-notifications-after-stop.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
           cp "$RUNNER_TEMP/task20-capture-services.txt" "$RUNNER_TEMP/task20-r15-r11-runtime-evidence/" 2>/dev/null || true
