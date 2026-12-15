@@ -195,15 +195,8 @@ jobs:
           log="$RUNNER_TEMP/task20-emulator.log"
           emulator -avd task20r15r11 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 -cores 2 -port 5554 -verbose > "$log" 2>&1 &
           pid=$!
-          cleanup() {
-            rc=$?
-            echo "TASK20_ANDROID16_EMULATOR_EXIT=$rc"
-            adb devices -l || true
-            tail -80 "$log" || true
-            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
-            kill "$pid" 2>/dev/null || true
-          }
-          trap cleanup EXIT
+          printf '%s\n' "$pid" > "$RUNNER_TEMP/task20-emulator.pid"
+          echo TASK20_ANDROID16_EMULATOR_PID_RETAINED_FOR_FOLLOWING_STEPS
           for i in $(seq 1 120); do
             if ! kill -0 "$pid" 2>/dev/null; then echo TASK20_EMULATOR_EXITED_BEFORE_ADB; exit 4; fi
             if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then break; fi
@@ -244,6 +237,8 @@ jobs:
           PY
           read -r x y < /tmp/task20-orb-tap.txt
           adb -s emulator-5554 shell input tap "$x" "$y"
+          sleep 2
+          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s Task20OrbDiag:E AndroidRuntime:E > "$diag" 2>&1 || true
           for i in $(seq 1 20); do
             adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-windows.txt"
             grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-windows.txt" && break
@@ -339,3 +334,13 @@ jobs:
           path: ${{ runner.temp }}/task20-r15-r11-runtime-evidence/
           if-no-files-found: warn
           retention-days: 7
+      - name: Stop Android 16 emulator after all runtime checks
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          adb -s emulator-5554 emu kill >/dev/null 2>&1
+          if [[ -s "$RUNNER_TEMP/task20-emulator.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/task20-emulator.pid")" 2>/dev/null
+          fi
+          echo TASK20_ANDROID16_EMULATOR_CLEANUP_FINISHED
