@@ -102,7 +102,22 @@ jobs:
                "ORB_ATTACH_PERMISSION"),
               ('if(!nm.areNotificationsEnabled())return false',
                'if(!nm.areNotificationsEnabled()){android.util.Log.e("Task20OrbDiag","NOTIFICATIONS_DISABLED");return false}',
-               "ORB_NOTIFICATION_PERMISSION")
+               "ORB_NOTIFICATION_PERMISSION"),
+              ('fun stop(){\n        fence.stop()',
+               'fun stop(){\n        android.util.Log.e("Task20OrbDiag","ORB_STOP_REQUESTED mainThread="+(Looper.myLooper()==Looper.getMainLooper())+" posted="+posted+" tag="+tag+" id="+notificationId)\n        fence.stop()',
+               "ORB_STOP_REQUESTED"),
+              ('controller.stop()\n        if(!dispatch.submit{handler.post(verifyStopCompletion)})failStop()',
+               'android.util.Log.e("Task20OrbDiag","ORB_BEGIN_STOP posted="+posted+" registered="+registered+" attached="+(view?.isAttachedToWindow))\n        controller.stop()\n        android.util.Log.e("Task20OrbDiag","ORB_CONTROLLER_STOP_RETURNED cleanupComplete="+controller.cleanupComplete+" cleanupFailed="+controller.cleanupFailed+" posted="+posted)\n        if(!dispatch.submit{handler.post(verifyStopCompletion)})failStop()',
+               "ORB_BEGIN_STOP"),
+              ('try{if(posted)nm.cancel(tag,notificationId)}catch(e:Exception){failed=true}',
+               'try{if(posted){nm.cancel(tag,notificationId);android.util.Log.e("Task20OrbDiag","ORB_NOTIFICATION_CANCEL_CALLED tag="+tag+" id="+notificationId)}else android.util.Log.e("Task20OrbDiag","ORB_NOTIFICATION_CANCEL_SKIPPED_NOT_POSTED")}catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_NOTIFICATION_CANCEL_EXCEPTION",e);failed=true}',
+               "ORB_NOTIFICATION_CANCEL"),
+              ('val outcome=try{check.observe(SystemClock.elapsedRealtime(),nm.activeNotifications.any{it.id==notificationId&&it.tag==tag})}catch(e:Exception){check.fail()}',
+               'val present=try{nm.activeNotifications.any{it.id==notificationId&&it.tag==tag}}catch(e:Exception){android.util.Log.e("Task20OrbDiag","ORB_NOTIFICATION_ACTIVE_QUERY_FAILED",e);check.fail();return}\n        val outcome=check.observe(SystemClock.elapsedRealtime(),present)\n        android.util.Log.e("Task20OrbDiag","ORB_NOTIFICATION_VERIFY present="+present+" outcome="+outcome+" posted="+posted+" tag="+tag+" id="+notificationId)',
+               "ORB_NOTIFICATION_VERIFY"),
+              ('val safe=success&&!restartRequired()&&controller.cleanupComplete&&!controller.cleanupFailed&&!posted&&notificationRemoval==null',
+               'val safe=success&&!restartRequired()&&controller.cleanupComplete&&!controller.cleanupFailed&&!posted&&notificationRemoval==null\n        android.util.Log.e("Task20OrbDiag","ORB_STOP_FINISHED success="+success+" safe="+safe+" posted="+posted+" removalPending="+(notificationRemoval!=null)+" cleanupFailed="+controller.cleanupFailed)',
+               "ORB_STOP_FINISHED")
           ])
           edit("orb/src/main/java/top/jianpushibie/hymnstudio/orb/OrbModel.kt",[
               ('}catch(e:Exception){stop();false}\n        }\n    }\n    fun moveTo',
