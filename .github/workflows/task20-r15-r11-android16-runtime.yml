@@ -387,59 +387,60 @@ jobs:
           read -r px py < /tmp/task20-positive-start-tap.txt
           adb -s emulator-5554 shell input tap "$px" "$py"
           sleep 2
-          accepted=0
-          for stage in 1 2 3 4; do
-            adb -s emulator-5554 shell screencap -p "/sdcard/task20-positive-consent-stage-$stage.png"
-            adb -s emulator-5554 pull "/sdcard/task20-positive-consent-stage-$stage.png" "$RUNNER_TEMP/task20-positive-consent-stage-$stage.png"
-            timeout 20s adb -s emulator-5554 shell uiautomator dump "/sdcard/task20-positive-consent-stage-$stage.xml" >/dev/null
-            adb -s emulator-5554 pull "/sdcard/task20-positive-consent-stage-$stage.xml" "$RUNNER_TEMP/task20-positive-consent-stage-$stage.xml"
-            python3 - "$RUNNER_TEMP/task20-positive-consent-stage-$stage.xml" <<'PY'
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-stage-1.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-1.xml "$RUNNER_TEMP/task20-positive-consent-stage-1.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-consent-stage-1.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-1.png "$RUNNER_TEMP/task20-positive-consent-stage-1.png"
+          python3 - "$RUNNER_TEMP/task20-positive-consent-stage-1.xml" <<'PY'
           import sys,re,xml.etree.ElementTree as ET
           root=ET.parse(sys.argv[1]).getroot()
-          nodes=list(root.iter('node'))
-          def bounds(n):
-              vals=list(map(int,re.findall(r'\d+',n.attrib.get('bounds',''))))
-              return vals if len(vals)==4 else None
-          clickable=[n for n in nodes if n.attrib.get('clickable')=='true' and bounds(n)]
-          start_words={'start now','start recording','start','开始','立即开始','开始录制','share','分享'}
-          starts=[n for n in clickable if n.attrib.get('text','').strip().lower() in start_words]
-          if starts:
-              n=starts[0]; action='START'
-          else:
-              def subtree_text(n):
-                  parts=[]
-                  for x in n.iter('node'):
-                      parts.extend([x.attrib.get('text',''),x.attrib.get('content-desc','')])
-                  return ' '.join(parts)
-              capture_return=[n for n in nodes if n.attrib.get('package')=='top.jianpushibie.hymnstudio.capturepreview' and n.attrib.get('text')=='申请系统屏幕共享授权']
-              app_tiles=[n for n in clickable if 'Hymn Studio' in n.attrib.get('content-desc','') and '本地断开演练' in n.attrib.get('content-desc','')]
-              nexts=[n for n in clickable if n.attrib.get('text','').strip().lower() in {'next','下一步'}]
-              if capture_return: n=capture_return[0];action='ACCEPTED'
-              elif starts: n=starts[0];action='START'
-              elif app_tiles: n=app_tiles[0];action='APP_HYMN'
-              elif nexts: n=nexts[0];action='NEXT'
-              else:
-                  print('POSITIVE_CONSENT_NODES',[(x.attrib.get('text'),x.attrib.get('content-desc'),x.attrib.get('class'),x.attrib.get('clickable'),x.attrib.get('bounds')) for x in nodes if x.attrib.get('text') or x.attrib.get('content-desc')])
-                  raise SystemExit('POSITIVE_CONSENT_NEXT_APP_OR_START_CONTROL_NOT_FOUND')
-          x1,y1,x2,y2=bounds(n)
-          open('/tmp/task20-positive-action.txt','w').write(f'{action} {(x1+x2)//2} {(y1+y2)//2}\n')
-          print('POSITIVE_CONSENT_ACTION',action,n.attrib.get('text'),n.attrib.get('content-desc'),n.attrib.get('bounds'))
+          nodes=[n for n in root.iter('node') if n.attrib.get('resource-id')=='com.android.systemui:id/screen_share_mode_options' and n.attrib.get('clickable')=='true']
+          if not nodes: raise SystemExit('POSITIVE_SCREEN_SHARE_MODE_SELECTOR_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\\d+',b))
+          open('/tmp/task20-positive-mode-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          print('POSITIVE_SCREEN_SHARE_MODE_SELECTOR_FOUND',b)
           PY
-            read -r action ax ay < /tmp/task20-positive-action.txt
-            if [[ "$action" == ACCEPTED ]]; then accepted=1; echo POSITIVE_CAPTURE_ACTIVITY_RETURNED_AFTER_SYSTEM_CONSENT; break; fi
-            adb -s emulator-5554 shell input tap "$ax" "$ay"
-            if [[ "$action" == APP_HYMN ]]; then
-              accepted=1
-              echo POSITIVE_USER_SELECTED_HYMN_STUDIO_LOCAL_TEST_APP_AS_CAPTURE_TARGET
-              break
-            fi
-            if [[ "$action" == START ]]; then accepted=1; break; fi
-            sleep 2
-          done
-          if [[ "$accepted" != 1 ]]; then
-            echo POSITIVE_MEDIAPROJECTION_CONSENT_ACCEPT_BUTTON_NOT_REACHED
-            exit 1
-          fi
+          read -r mx my < /tmp/task20-positive-mode-tap.txt
+          adb -s emulator-5554 shell input tap "$mx" "$my"
+          sleep 1
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-mode-options.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-mode-options.xml "$RUNNER_TEMP/task20-positive-mode-options.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-mode-options.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-mode-options.png "$RUNNER_TEMP/task20-positive-mode-options.png"
+          python3 - "$RUNNER_TEMP/task20-positive-mode-options.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          options=[n for n in root.iter('node') if n.attrib.get('text','').strip().lower() in {'share entire screen','entire screen'} and n.attrib.get('clickable')=='true']
+          if not options:
+              print([(n.attrib.get('text'),n.attrib.get('class'),n.attrib.get('clickable'),n.attrib.get('bounds')) for n in root.iter('node') if n.attrib.get('text')])
+              raise SystemExit('POSITIVE_ENTIRE_SCREEN_OPTION_NOT_FOUND')
+          b=options[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\\d+',b))
+          open('/tmp/task20-positive-entire-screen-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          print('POSITIVE_ENTIRE_SCREEN_OPTION_FOUND',b,options[0].attrib.get('text'))
+          PY
+          read -r ex ey < /tmp/task20-positive-entire-screen-tap.txt
+          adb -s emulator-5554 shell input tap "$ex" "$ey"
+          sleep 1
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-stage-full.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-full.xml "$RUNNER_TEMP/task20-positive-consent-stage-full.xml"
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-consent-stage-full.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-stage-full.png "$RUNNER_TEMP/task20-positive-consent-stage-full.png"
+          python3 - "$RUNNER_TEMP/task20-positive-consent-stage-full.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          buttons=[n for n in root.iter('node') if n.attrib.get('clickable')=='true' and n.attrib.get('class','').endswith('Button') and n.attrib.get('text','').strip().lower() in {'share screen','start','start now','start recording'}]
+          if not buttons:
+              print([(n.attrib.get('text'),n.attrib.get('class'),n.attrib.get('clickable'),n.attrib.get('bounds')) for n in root.iter('node') if n.attrib.get('text')])
+              raise SystemExit('POSITIVE_FULL_SCREEN_SHARE_CONFIRM_BUTTON_NOT_FOUND')
+          b=buttons[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\\d+',b))
+          open('/tmp/task20-positive-full-confirm-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          print('POSITIVE_FULL_SCREEN_SHARE_CONFIRM_BUTTON_FOUND',b,buttons[0].attrib.get('text'))
+          PY
+          read -r fx fy < /tmp/task20-positive-full-confirm-tap.txt
+          adb -s emulator-5554 shell input tap "$fx" "$fy"
+          sleep 2
+          accepted=1
+          echo POSITIVE_USER_CONFIRMED_FULL_SCREEN_CAPTURE_IN_ANDROID_SYSTEM_DIALOG
           echo POSITIVE_MEDIAPROJECTION_CONSENT_ACCEPTED_IN_ISOLATED_EMULATOR
           adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection-after-consent.txt" 2>&1 || true
           sleep 2
