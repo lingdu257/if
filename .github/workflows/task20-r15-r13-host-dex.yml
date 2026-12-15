@@ -125,11 +125,11 @@ jobs:
           JS
           cp "$out/R.java" "$out/metadata/R.java"
           cp "$bt/aapt2" "$out/tools/aapt2"
-          if [[ -f "$bt/lib64/libc++_shared.so" ]]; then cp "$bt/lib64/libc++_shared.so" "$out/tools/lib64/"; fi
+          file "$bt/aapt2" > "$out/tools/aapt2.file.txt"\n          ldd "$bt/aapt2" > "$out/tools/aapt2.ldd.txt" 2>&1 || true
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/CaptureDemoActivity.java" "$out/metadata/CaptureDemoActivity.java"
           cp "$root/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java" "$out/metadata/LocalCaptureService.java"
           printf '%s\n' 'DEX payload only; not a complete APK. Host resources must retain IDs 0x7f08056a and 0x7f08056b. Kotlin stdlib is expected from the existing host APK and is deliberately not bundled.' > "$out/BUILD_SCOPE.txt"
-          (cd "$out" && sha256sum task20-native-host-classes.jar dex/classes.dex AndroidManifest.additions.xml HostLaunchBridge.js R.java BUILD_SCOPE.txt tools/aapt2 tools/lib64/libc++_shared.so > SHA256SUMS.txt)
+          (cd "$out" && sha256sum task20-native-host-classes.jar dex/classes.dex AndroidManifest.additions.xml HostLaunchBridge.js R.java BUILD_SCOPE.txt tools/aapt2 tools/aapt2.file.txt tools/aapt2.ldd.txt > SHA256SUMS.txt)
           mkdir -p "$RUNNER_TEMP/task20-r15-r13-payload"
           cp -R "$out/." "$RUNNER_TEMP/task20-r15-r13-payload/"
           cd "$RUNNER_TEMP"
@@ -143,6 +143,6 @@ jobs:
             ${{ runner.temp }}/task20-r15-r13-host-dex-payload.zip
             ${{ runner.temp }}/task20-r15-r13-payload/SHA256SUMS.txt
             ${{ runner.temp }}/task20-r15-r13-payload/metadata/dexdump.txt
-            ${{ runner.temp }}/task20-r15-r13-payload/d8.log
+            ${{ runner.temp }}/task20-r15-r13-payload/d8.log\n            ${{ runner.temp }}/task20-r15-r13-payload/tools/aapt2\n            ${{ runner.temp }}/task20-r15-r13-payload/tools/aapt2.file.txt\n            ${{ runner.temp }}/task20-r15-r13-payload/tools/aapt2.ldd.txt
           if-no-files-found: error
           retention-days: 7
