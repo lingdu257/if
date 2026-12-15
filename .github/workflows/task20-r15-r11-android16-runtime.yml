@@ -162,8 +162,8 @@ jobs:
           if [[ "$tx" != 0 || "$ty" != 0 ]]; then adb -s emulator-5554 shell input tap "$tx" "$ty"; fi
           sleep 2
           sleep 2
-          adb -s emulator-5554 shell input keyevent 4
-          sleep 1
+          adb -s emulator-5554 shell am start -W -n "$orb_pkg/top.jianpushibie.hymnstudio.orb.DemoActivity"
+          sleep 2
           adb -s emulator-5554 shell appops get "$orb_pkg" SYSTEM_ALERT_WINDOW | tee "$RUNNER_TEMP/task20-overlay-appops.txt"
           grep -Eqi 'SYSTEM_ALERT_WINDOW:.*allow|SYSTEM_ALERT_WINDOW.*allow' "$RUNNER_TEMP/task20-overlay-appops.txt"
           adb -s emulator-5554 shell pm grant "$orb_pkg" android.permission.POST_NOTIFICATIONS
