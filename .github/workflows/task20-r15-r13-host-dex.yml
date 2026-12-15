@@ -86,7 +86,7 @@ jobs:
           mapfile -t java_sources < <(find "$root/capture/src/main/java" -name '*.java' -print | sort)
           javac -source 8 -target 8 -encoding UTF-8 -classpath "$sdk:$out/classes:$ks" -d "$out/classes" "${java_sources[@]}"
           jar cf "$out/task20-native-host-classes.jar" -C "$out/classes" .
-          "$bt/d8" --release --min-api 30 --lib "$sdk" --classpath "$ks" --output "$out/dex" "$out/task20-native-host-classes.jar" 2>&1 | tee "$out/d8.log"
+          "$bt/d8" --release --min-api 27 --lib "$sdk" --classpath "$ks" --output "$out/dex" "$out/task20-native-host-classes.jar" 2>&1 | tee "$out/d8.log"
           test -s "$out/dex/classes.dex"
           "$bt/dexdump" "$out/dex/classes.dex" > "$out/metadata/dexdump.txt"
           for klass in \
