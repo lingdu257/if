@@ -31,7 +31,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-34' 'build-tools;34.0.0' 'platform-tools'
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -116,7 +115,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-36' 'system-images;android-36;google_apis;x86_64' 'emulator' 'platform-tools'
       - name: Download local-only QA APKs
         uses: actions/download-artifact@v4
