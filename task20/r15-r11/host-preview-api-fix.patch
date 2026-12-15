@@ -5,7 +5,7 @@
 +            val fence=PreviewStopFactory.create()
 --- /dev/null
 +++ b/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/PreviewStopFactory.java
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,15 @@
 +package top.jianpushibie.hymnstudio.orb;
 +
 +import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
