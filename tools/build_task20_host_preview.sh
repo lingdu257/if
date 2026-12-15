@@ -10,7 +10,9 @@ bt="$sdk/build-tools/34.0.0"
 platform="$sdk/platforms/android-34/android.jar"
 lambda="$bt/core-lambda-stubs.jar"
 for f in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner" "$lambda"; do test -s "$f"; done
-for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do test -s "$f"; done
+for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do
+  if [[ ! -s "$f" ]]; then echo "TASK20_HOSTPREVIEW_SOURCE_MISSING: $f" >&2; exit 2; fi
+done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tool" "$work/merged" "$work/generated" "$work/classes" "$work/dex" "$out"
@@ -146,8 +148,10 @@ mapfile -d '' safety_sources < <(find "$src/safety/src/main/java" -name '*.java'
 mapfile -d '' generated_sources < <(find "$work/generated" -name '*.java' -print0)
 javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -d "$work/classes" "${safety_sources[@]}" "${generated_sources[@]}"
 
-mapfile -d '' kotlin_sources < <(find "$src/orb/src/main/java" -name '*.kt' -print0)
-"$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$stdlib:$work/classes" -d "$work/classes" "${kotlin_sources[@]}"
+mapfile -d '' kotlin_sources < <(find "$src/orb/src/main/java" -name '*.kt' ! -path '*/DemoActivity.kt' -print0)
+mapfile -d '' preview_sources < <(find "$src/orb-preview/src/main/java" -name '*.kt' -print0)
+if (("${#preview_sources[@]}" == 0)); then echo "TASK20_HOSTPREVIEW_ORB_PREVIEW_SOURCES_MISSING" >&2; exit 2; fi
+"$khome/bin/kotlinc" -jvm-target 1.8 -no-stdlib -no-reflect -classpath "$platform:$stdlib:$work/classes" -d "$work/classes" "${kotlin_sources[@]}" "${preview_sources[@]}"
 
 mapfile -d '' capture_sources < <(find "$src/capture/src/main/java" -name '*.java' -print0)
 javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -classpath "$work/classes:$stdlib" -d "$work/classes" "${capture_sources[@]}" "$work/merged/HostPreviewActivity.java"
