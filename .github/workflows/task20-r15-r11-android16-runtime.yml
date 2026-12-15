@@ -29,8 +29,8 @@ jobs:
       - name: Download already verified R15 R11 QA APKs
         uses: actions/download-artifact@v4
         with:
-          name: Task20-R15-R11-Android-QA
-          run-id: 49493237612
+          name: Task20-R15-R12-Android16-QA-SOFTWARE-CODEC
+          run-id: 49494464271
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/task20-r15-r11-qa
       - name: Boot Android 16 and run orb stop plus capture consent tests
@@ -463,6 +463,32 @@ jobs:
             cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
             exit 1
           fi
+          if ! grep -Fq 'CAPTURE_PROJECTION_ACQUIRED=true' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo POSITIVE_CAPTURE_PROJECTION_TOKEN_NOT_ACQUIRED
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'QA_ONLY_SOFTWARE_ENCODER_FALLBACK' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo QA_SOFTWARE_ENCODER_FALLBACK_NOT_USED_AS_EXPECTED_ON_GITHUB_EMULATOR
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'CAPTURE_ENCODER_READY' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo POSITIVE_CAPTURE_ENCODER_NOT_INITIALIZED
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'CAPTURE_VIRTUAL_DISPLAY_CREATED=true' "$RUNNER_TEMP/task20-positive-logcat.txt"; then
+            echo POSITIVE_CAPTURE_VIRTUAL_DISPLAY_NOT_CREATED
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if grep -Fq 'Media Projection: null' "$RUNNER_TEMP/task20-positive-media-projection.txt"; then
+            echo POSITIVE_MEDIA_PROJECTION_NOT_ACTIVE
+            cat "$RUNNER_TEMP/task20-positive-media-projection.txt"
+            exit 1
+          fi
+          echo TASK20_R15_R12_QA_SOFTWARE_CODEC_CAPTURE_PIPELINE_OK
           if ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-window.txt"; then
             echo POSITIVE_CAPTURE_SERVICE_STARTED_WITHOUT_SERVICE_OWNED_EMERGENCY_ORB
             cat "$RUNNER_TEMP/task20-positive-service.txt"
