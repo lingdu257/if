@@ -1,0 +1,29 @@
+# Task20 R15 R13 — APK 合并核验报告
+
+## 输出
+- 文件：`HymnStudio_V52_Task20_R15_R13_HOST_QA_UNSIGNED.apk`
+- 类型：未签名 QA 候选 APK，不是正式发布包。
+- 包名：`top.jianpushibie.hymnstudio.autox`
+- versionCode：`24`
+- versionName：`1.0.23-task20-r15-r12-qa`
+
+## 合并内容
+- 原 V23 APK 的 5 个 DEX 文件逐字节保留。
+- 新增 `classes6.dex`（SHA-256：`2da675f33823a5eb8c6387cf674ccbf95a4cf79dbb31fd07aaf19c7dee82d574`），包含 73 个 R15 R12 原生类。
+- 更新 `assets/project/待定1.js`（959070 bytes，SHA-256：`ff9239045c95f9754ac28fa5293c8d0901deb9443e394f83733244a3327e283b`）。
+- 更新 `assets/project/project.json` 版本信息。
+- 二进制 Manifest 新增一个签名级本地停止权限、一个非导出授权 Activity、一个非导出采集前台 Service。
+- 使用 V23 原有资源 ID `0x7f08056a`、`0x7f08056b`，未重建资源表。
+
+## 自动核验
+- ZIP 完整性：通过。
+- 原 5 个 DEX 文件一致性：通过。
+- 新 DEX 与宿主 31,532 个类的唯一性检查：无重复。
+- AutoX JS / project.json 嵌入一致性：通过。
+- Manifest 二进制 XML chunk 边界与新增组件结构：通过。
+
+## 未完成 / 限制
+- APK 未签名，不能直接安装；必须使用项目原有签名身份签名。
+- 尚未在 Android 16 真机从 V52 主程序点击入口运行；本包只完成了源码和 DEX 合并。
+- MediaProjection 的共享范围由 Android 系统授权界面与用户选择决定；应用不能在代码中强制用户只选择单个应用窗口。当前页面提示优先选择本应用窗口；如系统不提供该选项，应取消。
+- 远端观看、音频传输、远程输入、WebRTC、自动重连仍未实现。
