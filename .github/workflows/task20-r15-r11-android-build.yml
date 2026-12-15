@@ -55,6 +55,23 @@ jobs:
           test -s android_local/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java
           test -s host_integration/AndroidManifest.additions.xml
           echo R15_R11_SOURCE_RECONSTRUCTION_OK
+      - name: Add Google-hosted Maven Central fallback for hosted-runner rate limits
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("$RUNNER_TEMP/task20-r15-r11/android_local/settings.gradle.kts")
+          s=p.read_text()
+          mirror='maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+          s=s.replace('repositories { google(); mavenCentral(); gradlePluginPortal() }',f'repositories {{ google(); {mirror}; mavenCentral(); gradlePluginPortal() }}')
+          s=s.replace('repositories { google(); mavenCentral() }',f'repositories {{ google(); {mirror}; mavenCentral() }}')
+          if s.count(mirror) != 2: raise SystemExit("MAVEN_CENTRAL_MIRROR_NOT_ADDED")
+          p.write_text(s)
+          print("MAVEN_CENTRAL_MIRROR_CONFIGURED")
+          PY
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --retry-delay 2 --max-time 30 'https://maven-central.storage-download.googleapis.com/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.pom' -o "$RUNNER_TEMP/jsr305-mirror.pom"
+          test -s "$RUNNER_TEMP/jsr305-mirror.pom"
       - name: Strict Android toolchain preflight
         shell: bash
         run: |
@@ -72,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/task20-r15-r11/android_local"
-          gradle --no-daemon --stacktrace :safety:jar :orb:assembleDebug :orb-preview:assembleDebug :capture:assembleDebug
+          gradle --no-daemon --max-workers=2 --stacktrace :safety:jar :orb:assembleDebug :orb-preview:assembleDebug :capture:assembleDebug
       - name: Verify Android outputs, package identity and signatures
         shell: bash
         run: |
