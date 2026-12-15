@@ -8,6 +8,7 @@ on:
       - 'task20-r4-local-preview.zip'
       - 'task20/r15-r11/r15-r11-android.patch.xz.b64'
       - 'task20/r15-r11/android16-display-context-fix.patch'
+      - 'task20/r15-r11/host-preview-api-fix.patch'
       - 'tools/build_task20_host_preview.sh'
   workflow_dispatch:
 permissions:
@@ -66,6 +67,15 @@ jobs:
           patch --batch --forward -p1 < "$GITHUB_WORKSPACE/task20/r15-r11/android16-display-context-fix.patch"
           grep -F 'createDisplayContext(display).createWindowContext' orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt
           echo TASK20_ANDROID16_DISPLAY_CONTEXT_FIX_APPLIED
+      - name: Apply orb-preview Java cleanup adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/task20-r15-r11/android_local"
+          patch --batch --forward -p1 < "$GITHUB_WORKSPACE/task20/r15-r11/host-preview-api-fix.patch"
+          grep -F 'PreviewStopFactory.create()' orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt
+          test -s orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/PreviewStopFactory.java
+          echo TASK20_ORB_PREVIEW_CLEANUP_ADAPTER_APPLIED
       - name: Snapshot production source before QA-only instrumentation
         shell: bash
         run: |

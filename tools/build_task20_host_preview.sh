@@ -10,7 +10,7 @@ bt="$sdk/build-tools/34.0.0"
 platform="$sdk/platforms/android-34/android.jar"
 lambda="$bt/core-lambda-stubs.jar"
 for f in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner" "$lambda"; do test -s "$f"; done
-for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do
+for f in "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/LocalEmergencyStop.java" "$src/safety/src/main/java/top/jianpushibie/hymnstudio/safety/SessionStopBridge.java" "$src/orb/src/main/java/top/jianpushibie/hymnstudio/orb/AndroidEmergencyOrb.kt" "$src/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt" "$src/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/PreviewStopFactory.java" "$src/capture/src/main/java/top/jianpushibie/hymnstudio/capture/LocalCaptureService.java"; do
   if [[ ! -s "$f" ]]; then echo "TASK20_HOSTPREVIEW_SOURCE_MISSING: $f" >&2; exit 2; fi
 done
 work="$(mktemp -d)"
@@ -148,6 +148,10 @@ mapfile -d '' safety_sources < <(find "$src/safety/src/main/java" -name '*.java'
 mapfile -d '' generated_sources < <(find "$work/generated" -name '*.java' -print0)
 javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -d "$work/classes" "${safety_sources[@]}" "${generated_sources[@]}"
 
+mapfile -d '' preview_java_sources < <(find "$src/orb-preview/src/main/java" -name '*.java' -print0)
+if (("${#preview_java_sources[@]}" == 0)); then echo "TASK20_HOSTPREVIEW_ORB_PREVIEW_JAVA_SOURCES_MISSING" >&2; exit 2; fi
+javac -source 8 -target 8 -bootclasspath "$lambda:$platform" -classpath "$work/classes" -d "$work/classes" "${preview_java_sources[@]}"
+
 mapfile -d '' kotlin_sources < <(find "$src/orb/src/main/java" -name '*.kt' ! -path '*/DemoActivity.kt' -print0)
 mapfile -d '' preview_sources < <(find "$src/orb-preview/src/main/java" -name '*.kt' -print0)
 if (("${#preview_sources[@]}" == 0)); then echo "TASK20_HOSTPREVIEW_ORB_PREVIEW_SOURCES_MISSING" >&2; exit 2; fi
@@ -196,7 +200,7 @@ with zipfile.ZipFile(apk) as z:
         classes.extend(st(u(to+4*u(co+32*i))) for i in range(cn))
 assert len(classes)==len(set(classes)), "duplicate DEX class definitions"
 pre="Ltop/jianpushibie/hymnstudio/"
-required=["safety/LocalEmergencyStop;","safety/SessionStopBridge;","orb/AndroidEmergencyOrb;","orb/DemoActivity;","capture/CaptureDemoActivity;","capture/LocalCaptureService;","hostpreview/HostPreviewActivity;"]
+required=["safety/LocalEmergencyStop;","safety/SessionStopBridge;","orb/AndroidEmergencyOrb;","orb/DemoActivity;","orb/PreviewStopFactory;","capture/CaptureDemoActivity;","capture/LocalCaptureService;","hostpreview/HostPreviewActivity;"]
 for c in required: assert classes.count(pre+c)==1,(c,classes.count(pre+c))
 assert any(x.startswith("Lkotlin/") for x in classes)
 res=(out/"hostpreview.resources.txt").read_text()

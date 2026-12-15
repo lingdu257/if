@@ -1,0 +1,23 @@
+--- a/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt
++++ b/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/DemoActivity.kt
+@@ -27,1 +27,1 @@
+-            val fence=LocalEmergencyStop({},{},{})
++            val fence=PreviewStopFactory.create()
+--- /dev/null
++++ b/orb-preview/src/main/java/top/jianpushibie/hymnstudio/orb/PreviewStopFactory.java
+@@ -0,0 +1,16 @@
++package top.jianpushibie.hymnstudio.orb;
++
++import top.jianpushibie.hymnstudio.safety.LocalEmergencyStop;
++
++/** Java-side adapter for the preview's no-op cleanup callbacks. */
++public final class PreviewStopFactory {
++    private PreviewStopFactory() {}
++
++    public static LocalEmergencyStop create() {
++        LocalEmergencyStop.Cleanup noop = new LocalEmergencyStop.Cleanup() {
++            @Override public void release() {}
++        };
++        return new LocalEmergencyStop(noop, noop, noop);
++    }
++}
