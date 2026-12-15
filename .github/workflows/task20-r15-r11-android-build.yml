@@ -25,6 +25,8 @@ jobs:
           java-version: '17'
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install pinned Android 34 build packages
         shell: bash
         run: |
@@ -108,6 +110,8 @@ jobs:
     steps:
       - name: Set up Android SDK and API 36 system image
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android 16 emulator packages
         shell: bash
         run: |
