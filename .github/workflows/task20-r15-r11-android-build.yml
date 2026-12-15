@@ -296,7 +296,11 @@ jobs:
           grep -F "package: name='top.jianpushibie.hymnstudio.hostpreview'" "$RUNNER_TEMP/task20-r15-r11-output/hostpreview.badging.txt"
           "$bt/aapt2" dump xmltree "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/task20-r15-r11-output/capture.manifest.txt"
           grep -F 'top.jianpushibie.hymnstudio.capture.LocalCaptureService' "$RUNNER_TEMP/task20-r15-r11-output/capture.manifest.txt"
-          sha256sum "$RUNNER_TEMP/task20-r15-r11-output/"*.apk "$root/orb/build/outputs/aar/orb-debug.aar" | tee "$RUNNER_TEMP/task20-r15-r11-output/SHA256SUMS.txt"
+          (
+  cd "$RUNNER_TEMP/task20-r15-r11-output"
+  sha256sum capture-debug.apk hostpreview-debug.apk hostpreview.UNSIGNED.apk orb-preview-debug.apk > SHA256SUMS.txt
+  sha256sum -c SHA256SUMS.txt
+)
           echo R15_R11_ANDROID_BUILD_AND_APKSIGNER_OK
       - name: Upload local-only QA build outputs
         uses: actions/upload-artifact@v4

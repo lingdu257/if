@@ -209,5 +209,9 @@ report={"package":"top.jianpushibie.hymnstudio.hostpreview","defined_classes":le
 (out/"hostpreview.class_inventory.json").write_text(json.dumps(report,indent=2)+"\n")
 print("TASK20_SINGLE_PROCESS_HOSTPREVIEW_DEX_OK",report["defined_classes"],report["local_emergency_stop_definitions"],report["kotlin_classes"])
 PY
-sha256sum "$out/hostpreview.UNSIGNED.apk" "$out/hostpreview-debug.apk" "$out/hostpreview.class_inventory.json" | tee "$out/hostpreview.SHA256SUMS.txt"
+(
+  cd "$out"
+  sha256sum hostpreview.UNSIGNED.apk hostpreview-debug.apk hostpreview.class_inventory.json > hostpreview.SHA256SUMS.txt
+  sha256sum -c hostpreview.SHA256SUMS.txt
+)
 echo TASK20_R15_R12_SINGLE_PROCESS_HOSTPREVIEW_BUILD_OK
