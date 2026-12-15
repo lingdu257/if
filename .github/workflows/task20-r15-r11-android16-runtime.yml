@@ -1,4 +1,4 @@
-name: Task20 R15 R11 Android 16 runtime QA (artifact reuse)
+name: Task20 R15 R12 Android 16 positive consent and service QA
 on:
   push:
     branches:
@@ -70,7 +70,7 @@ jobs:
             timeout 15s adb -s emulator-5554 shell dumpsys window windows > "$evidence/windows-final.txt" 2>&1
             timeout 15s adb -s emulator-5554 shell dumpsys notification --noredact > "$evidence/notifications-final.txt" 2>&1
             cp "$log" "$evidence/emulator.log" 2>/dev/null
-            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
+            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt task20-positive-consent-first.xml task20-positive-consent-stage-*.xml task20-positive-consent-stage-*.png task20-positive-service.txt task20-positive-window.txt task20-positive-notifications.txt task20-positive-status.xml task20-positive-stop-services.txt task20-positive-stop-windows.txt task20-positive-stop-notifications.txt task20-positive-media-projection.txt task20-positive-logcat.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
               cp "$RUNNER_TEMP/$f" "$evidence/$f" 2>/dev/null
             done
             adb -s emulator-5554 emu kill >/dev/null 2>&1
@@ -367,6 +367,123 @@ jobs:
           adb -s emulator-5554 pull /sdcard/task20-capture-after-cancel.xml "$RUNNER_TEMP/task20-capture-after-cancel.xml"
           grep -F '没有授权，未开始采集' "$RUNNER_TEMP/task20-capture-after-cancel.xml"
           echo TASK20_R15_R11_CAPTURE_CONSENT_CANCEL_FAIL_CLOSED_OK
+
+          # Positive-consent test: this is an isolated disposable API 36 emulator.
+          # The automation explicitly selects the capture demo app and accepts the Android system prompt.
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-first.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-positive-consent-first.xml "$RUNNER_TEMP/task20-positive-consent-first.xml"
+          python3 - "$RUNNER_TEMP/task20-positive-consent-first.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='申请系统屏幕共享授权' and n.attrib.get('clickable')=='true']
+          if not nodes: raise SystemExit('POSITIVE_CAPTURE_START_BUTTON_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\d+',b))
+          open('/tmp/task20-positive-start-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_CAPTURE_START_BUTTON_FOUND',b)
+          PY
+          read -r px py < /tmp/task20-positive-start-tap.txt
+          adb -s emulator-5554 shell input tap "$px" "$py"
+          sleep 2
+          accepted=0
+          for stage in 1 2 3 4; do
+            adb -s emulator-5554 shell screencap -p "/sdcard/task20-positive-consent-stage-$stage.png"
+            adb -s emulator-5554 pull "/sdcard/task20-positive-consent-stage-$stage.png" "$RUNNER_TEMP/task20-positive-consent-stage-$stage.png"
+            timeout 20s adb -s emulator-5554 shell uiautomator dump "/sdcard/task20-positive-consent-stage-$stage.xml" >/dev/null
+            adb -s emulator-5554 pull "/sdcard/task20-positive-consent-stage-$stage.xml" "$RUNNER_TEMP/task20-positive-consent-stage-$stage.xml"
+            python3 - "$RUNNER_TEMP/task20-positive-consent-stage-$stage.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=list(root.iter('node'))
+          def bounds(n):
+              vals=list(map(int,re.findall(r'\d+',n.attrib.get('bounds',''))))
+              return vals if len(vals)==4 else None
+          clickable=[n for n in nodes if n.attrib.get('clickable')=='true' and bounds(n)]
+          start_words={'start now','start recording','start','开始','立即开始','开始录制','share','分享'}
+          starts=[n for n in clickable if n.attrib.get('text','').strip().lower() in start_words]
+          if starts:
+              n=starts[0]; action='START'
+          else:
+              def subtree_text(n):
+                  parts=[]
+                  for x in n.iter('node'):
+                      parts.extend([x.attrib.get('text',''),x.attrib.get('content-desc','')])
+                  return ' '.join(parts)
+              apps=[n for n in clickable if ('联合停止演练' in subtree_text(n) or 'Hymn Studio' in subtree_text(n)) and 'Share your screen with' not in subtree_text(n)]
+              nexts=[n for n in clickable if n.attrib.get('text','').strip().lower() in {'next','下一步'}]
+              if apps: n=apps[0];action='APP'
+              elif nexts: n=nexts[0];action='NEXT'
+              else:
+                  print('POSITIVE_CONSENT_NODES',[(x.attrib.get('text'),x.attrib.get('content-desc'),x.attrib.get('class'),x.attrib.get('clickable'),x.attrib.get('bounds')) for x in nodes if x.attrib.get('text') or x.attrib.get('content-desc')])
+                  raise SystemExit('POSITIVE_CONSENT_NEXT_APP_OR_START_CONTROL_NOT_FOUND')
+          x1,y1,x2,y2=bounds(n)
+          open('/tmp/task20-positive-action.txt','w').write(f'{action} {(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_CONSENT_ACTION',action,n.attrib.get('text'),n.attrib.get('content-desc'),n.attrib.get('bounds'))
+          PY
+            read -r action ax ay < /tmp/task20-positive-action.txt
+            adb -s emulator-5554 shell input tap "$ax" "$ay"
+            if [[ "$action" == START ]]; then accepted=1; break; fi
+            sleep 2
+          done
+          if [[ "$accepted" != 1 ]]; then
+            echo POSITIVE_MEDIAPROJECTION_CONSENT_ACCEPT_BUTTON_NOT_REACHED
+            exit 1
+          fi
+          echo POSITIVE_MEDIAPROJECTION_CONSENT_ACCEPTED_IN_ISOLATED_EMULATOR
+          sleep 2
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys activity services "$capture_pkg" > "$RUNNER_TEMP/task20-positive-service.txt" 2>&1
+            if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-service.txt"; then break; fi
+            sleep 0.5
+          done
+          adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-positive-window.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-positive-notifications.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection.txt" 2>&1 || true
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-status.xml >/dev/null 2>&1 || true
+          adb -s emulator-5554 pull /sdcard/task20-positive-status.xml "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
+          adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-final.png
+          adb -s emulator-5554 pull /sdcard/task20-positive-final.png "$RUNNER_TEMP/task20-positive-final.png"
+          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s AndroidRuntime:E Task20OrbDiag:E LocalCaptureService:E > "$RUNNER_TEMP/task20-positive-logcat.txt" 2>&1 || true
+          if ! grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-service.txt"; then
+            echo POSITIVE_CONSENT_ACCEPTED_BUT_LOCAL_CAPTURE_SERVICE_NOT_RUNNING
+            cat "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          if ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-window.txt"; then
+            echo POSITIVE_CAPTURE_SERVICE_STARTED_WITHOUT_SERVICE_OWNED_EMERGENCY_ORB
+            cat "$RUNNER_TEMP/task20-positive-service.txt"
+            cat "$RUNNER_TEMP/task20-positive-logcat.txt" 2>/dev/null || true
+            exit 1
+          fi
+          echo TASK20_R15_R12_POSITIVE_CAPTURE_SERVICE_AND_SERVICE_OWNED_ORB_OK
+          python3 - "$RUNNER_TEMP/task20-positive-window.txt" <<'PY'
+          import sys,re
+          s=open(sys.argv[1],encoding='utf-8').read()
+          i=s.find('Hymn Studio 本地紧急断开')
+          if i<0: raise SystemExit('POSITIVE_ORB_WINDOW_TITLE_NOT_FOUND')
+          e=s.find('\n  Window #',i)
+          block=s[i:] if e<0 else s[i:e]
+          m=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block)
+          if not m: raise SystemExit('POSITIVE_ORB_WINDOW_FRAME_NOT_FOUND')
+          x1,y1,x2,y2=map(int,m.groups())
+          open('/tmp/task20-positive-orb-tap.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\n')
+          print('POSITIVE_SERVICE_ORB_FRAME',x1,y1,x2,y2)
+          PY
+          read -r sx sy < /tmp/task20-positive-orb-tap.txt
+          adb -s emulator-5554 shell input tap "$sx" "$sy"
+          for i in $(seq 1 20); do
+            adb -s emulator-5554 shell dumpsys activity services "$capture_pkg" > "$RUNNER_TEMP/task20-positive-stop-services.txt" 2>&1
+            adb -s emulator-5554 shell dumpsys window windows > "$RUNNER_TEMP/task20-positive-stop-windows.txt" 2>&1
+            if ! grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-stop-services.txt" && ! grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-stop-windows.txt"; then break; fi
+            sleep 1
+          done
+          adb -s emulator-5554 shell dumpsys notification --noredact > "$RUNNER_TEMP/task20-positive-stop-notifications.txt" 2>&1
+          adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection.txt" 2>&1 || true
+          if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-stop-services.txt"; then echo POSITIVE_CAPTURE_SERVICE_NOT_STOPPED; exit 1; fi
+          if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-stop-windows.txt"; then echo POSITIVE_SERVICE_ORB_NOT_REMOVED; exit 1; fi
+          if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=909' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_CAPTURE_FOREGROUND_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=803 tag=hymn-local-orb-' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_ORB_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          echo TASK20_R15_R12_POSITIVE_CONSENT_SERVICE_AND_EMERGENCY_STOP_OK
       - name: Upload Android 16 runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
