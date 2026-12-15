@@ -30,7 +30,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: Task20-R15-R11-Android-QA
-          run-id: 49483197662
+          run-id: 49493237612
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/task20-r15-r11-qa
       - name: Boot Android 16 and run orb stop plus capture consent tests
@@ -70,7 +70,7 @@ jobs:
             timeout 15s adb -s emulator-5554 shell dumpsys window windows > "$evidence/windows-final.txt" 2>&1
             timeout 15s adb -s emulator-5554 shell dumpsys notification --noredact > "$evidence/notifications-final.txt" 2>&1
             cp "$log" "$evidence/emulator.log" 2>/dev/null
-            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt task20-positive-consent-first.xml task20-positive-mode-options.xml task20-positive-mode-options.png task20-positive-consent-stage-full.xml task20-positive-consent-stage-full.png task20-positive-consent-stage-*.xml task20-positive-consent-stage-*.png task20-positive-service.txt task20-positive-window.txt task20-positive-notifications.txt task20-positive-status.xml task20-positive-stop-services.txt task20-positive-stop-windows.txt task20-positive-stop-notifications.txt task20-positive-media-projection.txt task20-positive-logcat.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
+            for f in task20-orb-ui.xml task20-after-start.png task20-orb-diag.txt task20-start-ui-after.xml task20-services-after-start.txt task20-activities-after-start.txt task20-notifications-after-start.txt task20-windows-after-start.txt task20-start-appops.txt task20-overlay-settings.xml task20-overlay-settings.png task20-overlay-settings-activity.txt task20-overlay-settings-windows.txt task20-overlay-detail.xml task20-overlay-detail.png task20-overlay-row-tap.txt task20-capture-initial-tap.txt task20-capture-overlay-row.txt task20-capture-overlay-switch.txt task20-capture-overlay-appops.txt task20-overlay-appops.txt task20-notification-appops.txt task20-orb-visible.xml task20-capture-initial.xml task20-capture-overlay-settings.xml task20-capture-overlay-settings.png task20-capture-overlay-detail.xml task20-capture-overlay-detail.png task20-capture-overlay-appops.txt task20-capture-before.xml task20-consent-dialog.xml task20-windows-before-stop.txt task20-windows-before-stop.txt task20-windows-after-stop.txt task20-notifications-before-stop.txt task20-notifications-after-stop.txt task20-capture-services.txt task20-capture-after-cancel.xml task20-consent-activity.txt task20-positive-consent-first.xml task20-positive-mode-options.xml task20-positive-mode-options.png task20-positive-consent-stage-full.xml task20-positive-consent-stage-full.png task20-positive-consent-stage-*.xml task20-positive-consent-stage-*.png task20-positive-service.txt task20-positive-window.txt task20-positive-notifications.txt task20-positive-status.xml task20-positive-stop-services.txt task20-positive-stop-windows.txt task20-positive-stop-notifications.txt task20-positive-media-projection.txt task20-positive-media-projection-after-consent.txt task20-positive-logcat.txt orb-visible.png orb-stopped.png capture-main.png capture-consent.png; do
               cp "$RUNNER_TEMP/$f" "$evidence/$f" 2>/dev/null
             done
             for f in "$RUNNER_TEMP"/task20-positive-consent-stage-*.xml "$RUNNER_TEMP"/task20-positive-consent-stage-*.png; do
@@ -372,7 +372,7 @@ jobs:
           echo TASK20_R15_R11_CAPTURE_CONSENT_CANCEL_FAIL_CLOSED_OK
 
           # Positive-consent test: this is an isolated disposable API 36 emulator.
-          # The automation explicitly selects the capture demo app and accepts the Android system prompt.
+          # The automation explicitly selects full-screen mode and taps the Android system consent button.
           timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-positive-consent-first.xml >/dev/null
           adb -s emulator-5554 pull /sdcard/task20-positive-consent-first.xml "$RUNNER_TEMP/task20-positive-consent-first.xml"
           python3 - "$RUNNER_TEMP/task20-positive-consent-first.xml" <<'PY'
@@ -456,7 +456,7 @@ jobs:
           adb -s emulator-5554 pull /sdcard/task20-positive-status.xml "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
           adb -s emulator-5554 shell screencap -p /sdcard/task20-positive-final.png
           adb -s emulator-5554 pull /sdcard/task20-positive-final.png "$RUNNER_TEMP/task20-positive-final.png"
-          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s AndroidRuntime:E Task20OrbDiag:E LocalCaptureService:E > "$RUNNER_TEMP/task20-positive-logcat.txt" 2>&1 || true
+          timeout 15s adb -s emulator-5554 logcat -d -v threadtime -s AndroidRuntime:E Task20OrbDiag:E Task20CaptureDiag:E LocalCaptureService:E > "$RUNNER_TEMP/task20-positive-logcat.txt" 2>&1 || true
           if ! grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-service.txt"; then
             echo POSITIVE_CONSENT_ACCEPTED_BUT_LOCAL_CAPTURE_SERVICE_NOT_RUNNING
             cat "$RUNNER_TEMP/task20-positive-status.xml" 2>/dev/null || true
