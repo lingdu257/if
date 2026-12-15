@@ -259,6 +259,11 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/task20-r15-r11/android_local"
           gradle --no-daemon --max-workers=2 --stacktrace :safety:jar :orb:assembleDebug :orb-preview:assembleDebug :capture:assembleDebug
+      - name: Build single-process local host preview APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/build_task20_host_preview.sh "$RUNNER_TEMP/task20-r15-r11/android_local" "$RUNNER_TEMP/task20-r15-r11-output"
       - name: Verify Android outputs, package identity and signatures
         shell: bash
         run: |
@@ -272,10 +277,12 @@ jobs:
           cp "$root/capture/build/outputs/apk/debug/capture-debug.apk" "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk"
           "$bt/apksigner" verify --verbose "$RUNNER_TEMP/task20-r15-r11-output/orb-preview-debug.apk"
           "$bt/apksigner" verify --verbose "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk"
+          "$bt/apksigner" verify --verbose "$RUNNER_TEMP/task20-r15-r11-output/hostpreview-debug.apk"
           "$bt/aapt2" dump badging "$RUNNER_TEMP/task20-r15-r11-output/orb-preview-debug.apk" > "$RUNNER_TEMP/task20-r15-r11-output/orb-preview.badging.txt"
           "$bt/aapt2" dump badging "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk" > "$RUNNER_TEMP/task20-r15-r11-output/capture.badging.txt"
           grep -F "package: name='top.jianpushibie.hymnstudio.orbpreview'" "$RUNNER_TEMP/task20-r15-r11-output/orb-preview.badging.txt"
           grep -F "package: name='top.jianpushibie.hymnstudio.capturepreview'" "$RUNNER_TEMP/task20-r15-r11-output/capture.badging.txt"
+          grep -F "package: name='top.jianpushibie.hymnstudio.hostpreview'" "$RUNNER_TEMP/task20-r15-r11-output/hostpreview.badging.txt"
           "$bt/aapt2" dump xmltree "$RUNNER_TEMP/task20-r15-r11-output/capture-debug.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/task20-r15-r11-output/capture.manifest.txt"
           grep -F 'top.jianpushibie.hymnstudio.capture.LocalCaptureService' "$RUNNER_TEMP/task20-r15-r11-output/capture.manifest.txt"
           sha256sum "$RUNNER_TEMP/task20-r15-r11-output/"*.apk "$root/orb/build/outputs/aar/orb-debug.aar" | tee "$RUNNER_TEMP/task20-r15-r11-output/SHA256SUMS.txt"
@@ -539,10 +546,24 @@ jobs:
           echo TASK20_R15_R11_ORB_RUNTIME_STOP_OK
 
           # Capture preview: grant its overlay special access through Android Settings first.
-          adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/capture-debug.apk"
-          capture_pkg='top.jianpushibie.hymnstudio.capturepreview'
+          adb -s emulator-5554 install "$RUNNER_TEMP/task20-r15-r11-qa/hostpreview-debug.apk"
+          capture_pkg='top.jianpushibie.hymnstudio.hostpreview'
           adb -s emulator-5554 shell pm grant "$capture_pkg" android.permission.POST_NOTIFICATIONS
-          adb -s emulator-5554 shell am start -W -n "$capture_pkg/top.jianpushibie.hymnstudio.capture.CaptureDemoActivity"
+          adb -s emulator-5554 shell am start -W -n "$capture_pkg/top.jianpushibie.hymnstudio.hostpreview.HostPreviewActivity"
+          sleep 1
+          timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-hostpreview-main.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/task20-hostpreview-main.xml "$RUNNER_TEMP/task20-hostpreview-main.xml"
+          python3 - "$RUNNER_TEMP/task20-hostpreview-main.xml" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          root=ET.parse(sys.argv[1]).getroot()
+          nodes=[n for n in root.iter('node') if n.attrib.get('text')=='屏幕本地编码演练' and n.attrib.get('clickable')=='true']
+          if not nodes: raise SystemExit('HOSTPREVIEW_CAPTURE_ENTRY_NOT_FOUND')
+          b=nodes[0].attrib['bounds'];x1,y1,x2,y2=map(int,re.findall(r'\\d+',b))
+          open('/tmp/task20-hostpreview-capture-entry.txt','w').write(f'{(x1+x2)//2} {(y1+y2)//2}\\n')
+          print('HOSTPREVIEW_CAPTURE_ENTRY_FOUND',b)
+          PY
+          read -r hpx hpy < /tmp/task20-hostpreview-capture-entry.txt
+          adb -s emulator-5554 shell input tap "$hpx" "$hpy"
           sleep 2
           timeout 20s adb -s emulator-5554 shell uiautomator dump /sdcard/task20-capture-initial.xml >/dev/null
           adb -s emulator-5554 pull /sdcard/task20-capture-initial.xml "$RUNNER_TEMP/task20-capture-initial.xml"
@@ -565,7 +586,7 @@ jobs:
           python3 - "$RUNNER_TEMP/task20-capture-overlay-settings.xml" <<'PY'
           import sys,re,xml.etree.ElementTree as ET
           root=ET.parse(sys.argv[1]).getroot()
-          nodes=[n for n in root.iter('node') if '联合停止演练' in n.attrib.get('text','')]
+          nodes=[n for n in root.iter('node') if '本地联合演练' in n.attrib.get('text','')]
           if not nodes:
               print(open(sys.argv[1],encoding='utf-8').read())
               raise SystemExit('CAPTURE_OVERLAY_APP_ROW_NOT_FOUND')
@@ -800,7 +821,7 @@ jobs:
           adb -s emulator-5554 shell dumpsys media_projection > "$RUNNER_TEMP/task20-positive-media-projection.txt" 2>&1 || true
           if grep -Fq 'LocalCaptureService' "$RUNNER_TEMP/task20-positive-stop-services.txt"; then echo POSITIVE_CAPTURE_SERVICE_NOT_STOPPED; exit 1; fi
           if grep -Fq 'Hymn Studio 本地紧急断开' "$RUNNER_TEMP/task20-positive-stop-windows.txt"; then echo POSITIVE_SERVICE_ORB_NOT_REMOVED; exit 1; fi
-          if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=909' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_CAPTURE_FOREGROUND_NOTIFICATION_NOT_REMOVED; exit 1; fi
+          if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.hostpreview.*id=909' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_CAPTURE_FOREGROUND_NOTIFICATION_NOT_REMOVED; exit 1; fi
           if grep -Eq 'NotificationRecord.*pkg=top.jianpushibie.hymnstudio.capturepreview.*id=803 tag=hymn-local-orb-' "$RUNNER_TEMP/task20-positive-stop-notifications.txt"; then echo POSITIVE_ORB_NOTIFICATION_NOT_REMOVED; exit 1; fi
           if ! grep -Fq 'Media Projection: null' "$RUNNER_TEMP/task20-positive-media-projection.txt"; then
             echo POSITIVE_MEDIA_PROJECTION_TOKEN_NOT_RELEASED
@@ -813,7 +834,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Task20-R15-R11-Android16-Runtime-Evidence
+          name: Task20-R15-R12-Single-Process-Android16-Runtime-Evidence
           path: ${{ runner.temp }}/task20-r15-r11-runtime-evidence/
           if-no-files-found: warn
           retention-days: 7
