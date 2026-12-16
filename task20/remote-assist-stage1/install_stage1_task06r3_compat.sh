@@ -201,7 +201,7 @@ W=$(cd -- "$(dirname -- "$0")" && pwd)
 DB=/var/lib/hymn-remote/pairing.sqlite3
 exec 9>/run/lock/hymn-remote-install.lock
 flock -n 9
-sha256sum -c "$W/installed.sha"
+(cd "$B" && sha256sum -c "$W/installed.sha")
 sha256sum -c "$W/protected.sha"
 CORE_FILES=(app.py pairing.py task03_baseline.py session_state.py presence.py remote.locations.conf)
 for f in "${CORE_FILES[@]}"; do test -s "$W/$f.before"; done
