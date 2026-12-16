@@ -222,7 +222,7 @@ req(){ curl --noproxy '*' --resolve jianpushibie.top:443:127.0.0.1 --max-time 12
 oldroutes(){
   req -fsS https://jianpushibie.top/health | "$B/python" -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["database"]=="connected"'
   for p in /api/requests /admin /api/notifications/summary; do
-    printf '%s %s\\n' "$p" "$(req -sS -o /dev/null -w '%{http_code}' "https://jianpushibie.top$p")"
+    printf '%s %s\n' "$p" "$(req -sS -o /dev/null -w '%{http_code}' "https://jianpushibie.top$p")"
   done
 }
 pair_state(){
