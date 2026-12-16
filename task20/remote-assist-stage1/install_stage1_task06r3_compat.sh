@@ -58,6 +58,7 @@ for f in app.py pairing.py task03_baseline.py session_state.py presence.py invit
 done
 test -s "$P/server/SHA256SUMS.txt" || fail 'server SHA256SUMS.txt missing'
 test -s "$P/deploy/verify_task03.py" || fail 'verify_task03.py missing'
+printf '%s  %s\n' '802a2e65a613ac5b63e994482d041db74b46827f40126c277f0e1556b4cf77fd' "$P/deploy/verify_task03.py" | sha256sum -c - || fail 'verify_task03.py fingerprint mismatch'
 (
   cd "$P/server"
   sha256sum -c SHA256SUMS.txt
@@ -99,6 +100,11 @@ W=$(mktemp -d /root/hymn-task20-stage1-backup-XXXXXX)
 CORE_FILES=(app.py pairing.py task03_baseline.py session_state.py presence.py remote.locations.conf)
 for f in "${CORE_FILES[@]}"; do cp -a -- "$B/$f" "$W/$f.before"; done
 if [[ -f "$B/invitation.py" ]]; then cp -a -- "$B/invitation.py" "$W/invitation.py.before"; fi
+(
+  cd "$B"
+  sha256sum "${CORE_FILES[@]}" > "$W/baseline.sha"
+  if [[ -f "$B/invitation.py" ]]; then sha256sum invitation.py >> "$W/baseline.sha"; fi
+)
 cp -a -- "$P/deploy/verify_task03.py" "$W/verify_task03.py"
 sha256sum /etc/systemd/system/hymn-remote.service /etc/nginx/nginx.conf > "$W/protected.sha"
 oldroutes > "$W/oldroutes.before"
@@ -127,6 +133,7 @@ cleanup(){
       rm -f -- "$B/invitation.py"
     fi
     rm -f -- "$B/worker_guard.py"
+    (cd "$B" && sha256sum -c "$W/baseline.sha")
     nginx -t && systemctl reload nginx
     systemctl start hymn-remote
     echo "TASK20_STAGE1_AUTO_ROLLBACK_ATTEMPTED; pairing database preserved; backup=$W"
@@ -191,6 +198,7 @@ set -Eeuo pipefail
 umask 077
 B=/opt/hymn-remote
 W=$(cd -- "$(dirname -- "$0")" && pwd)
+DB=/var/lib/hymn-remote/pairing.sqlite3
 exec 9>/run/lock/hymn-remote-install.lock
 flock -n 9
 sha256sum -c "$W/installed.sha"
@@ -204,9 +212,38 @@ if [[ -f "$W/invitation.py.before" ]]; then atomic invitation.py "$W/invitation.
 rm -f -- "$B/worker_guard.py"
 nginx -t
 systemctl start hymn-remote
-for i in $(seq 1 20); do if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:18872/health >/dev/null 2>&1; then break; fi; sleep 1; done
+for i in $(seq 1 20); do if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:18872/remote/v1/health >/dev/null 2>&1; then break; fi; sleep 1; done
 systemctl reload nginx
 "$B/python" "$W/verify_task03.py" --https
+(cd "$B" && sha256sum -c "$W/baseline.sha")
+if [[ -f "$W/invitation.py.before" ]]; then test -f "$B/invitation.py"; else test ! -e "$B/invitation.py"; fi
+test ! -e "$B/worker_guard.py"
+req(){ curl --noproxy '*' --resolve jianpushibie.top:443:127.0.0.1 --max-time 12 "$@"; }
+oldroutes(){
+  req -fsS https://jianpushibie.top/health | "$B/python" -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["database"]=="connected"'
+  for p in /api/requests /admin /api/notifications/summary; do
+    printf '%s %s\\n' "$p" "$(req -sS -o /dev/null -w '%{http_code}' "https://jianpushibie.top$p")"
+  done
+}
+pair_state(){
+  "$B/python" - "$DB" <<'PY'
+import json,sqlite3,sys
+from pathlib import Path
+p=Path(sys.argv[1]).resolve(strict=True)
+c=sqlite3.connect(p.as_uri()+'?mode=ro',uri=True,timeout=2)
+try:
+ c.execute('PRAGMA query_only=ON');c.execute('BEGIN')
+ meta=c.execute('SELECT version FROM pairing_meta WHERE id=1').fetchone()
+ if meta!=(1,):raise SystemExit('pairing metadata mismatch')
+ result={'principals':c.execute('SELECT COUNT(*) FROM principals').fetchone()[0],'codes':c.execute('SELECT COUNT(*) FROM codes').fetchone()[0],'quota_rows':c.execute('SELECT COUNT(*) FROM quota').fetchone()[0],'code_history_max_issued':c.execute('SELECT COALESCE(MAX(issued),0) FROM codes').fetchone()[0]}
+ print(json.dumps(result,sort_keys=True))
+finally:c.close()
+PY
+}
+oldroutes > "$W/oldroutes.rollback"
+cmp "$W/oldroutes.before" "$W/oldroutes.rollback"
+pair_state > "$W/pairing_state.rollback"
+cmp "$W/pairing_state.before" "$W/pairing_state.rollback"
 for u in hymn-studio nginx hymn-remote; do systemctl is-active --quiet "$u"; done
 nginx -t
 printf '%s\n' 'TASK20_STAGE1_ROLLBACK_OK; original Task05/Task06 server files restored; pairing database preserved'
