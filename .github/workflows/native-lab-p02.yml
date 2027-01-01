@@ -1,0 +1,96 @@
+name: NativeQA P02 isolated build and smoke
+on:
+  push:
+    branches: [native-v53-lab-20270101]
+    paths:
+      - 'native-lab/app/**'
+      - 'native-lab/*.gradle.kts'
+      - 'native-lab/gradle.properties'
+      - 'native-lab/qa/**'
+      - '.github/workflows/native-lab-p02.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nativeqa-p02-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lab:
+    if: github.ref == 'refs/heads/native-v53-lab-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify source isolation
+        run: python3 native-lab/qa/static_isolation.py
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - name: Build debug APK and run unit tests / lint
+        working-directory: native-lab
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Verify actual APK identity and permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=native-lab/qa-evidence
+          mkdir -p "$out"
+          apk=native-lab/app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/aapt" dump badging "$apk" | tee "$out/badging.txt"
+          grep -F "package: name='top.jianpushibie.hymnstudio.nativeqa' versionCode='1'" "$out/badging.txt"
+          "$bt/aapt" dump permissions "$apk" | tee "$out/permissions.txt"
+          ! grep -E 'uses-permission|permission: ' "$out/permissions.txt"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" | tee "$out/signature.txt"
+          grep -F 'CN=Android Debug' "$out/signature.txt"
+          unzip -Z1 "$apk" | tee "$out/asset-list.txt"
+          ! grep -Ei '\.(p12|jks|pem|key|mp3|m4a|wav|fx|lrc)$' "$out/asset-list.txt"
+          sha256sum "$apk" | tee "$out/apk-sha256.txt"
+          echo "No native .so: universal Kotlin/Java bytecode" > "$out/abi.txt"
+          if grep -q '^lib/.*\.so$' "$out/asset-list.txt"; then grep '^lib/.*\.so$' "$out/asset-list.txt" > "$out/abi.txt"; fi
+      - name: Enable KVM for disposable runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: API36 emulator isolated installation and lifecycle
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash native-lab/qa/emulator_smoke.sh
+      - name: Package only verified experiment
+        run: |
+          mkdir -p native-lab/qa-delivery
+          name="HymnStudio-NativeQA-P02-${GITHUB_SHA:0:8}.apk"
+          cp native-lab/app/build/outputs/apk/debug/app-debug.apk "native-lab/qa-delivery/$name"
+          sha256sum "native-lab/qa-delivery/$name" > native-lab/qa-delivery/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HymnStudio-NativeQA-P02-${{ github.sha }}
+          path: native-lab/qa-delivery/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NativeQA-P02-evidence-${{ github.sha }}
+          path: |
+            native-lab/qa-evidence/
+            native-lab/app/build/test-results/
+            native-lab/app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 14
