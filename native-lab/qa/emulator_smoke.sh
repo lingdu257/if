@@ -41,28 +41,61 @@ grep -F 'Status: ok' "$out/start.txt"
 sleep 2
 adb shell pidof "$pkg" | tee "$out/pid.txt"
 test -s "$out/pid.txt"
+# Only accept the exact Android first-use immersive education prompt on
+# the disposable test emulator. Do not dismiss unrelated permission or app UI.
+dismiss_immersive_hint(){
+  local coords
+  coords=$(python3 - "$1" <<'PYD'
+import sys,re,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter('node'))
+sysui=[n for n in nodes if n.get('package')=='com.android.systemui']
+if not any(n.get('text')=='Viewing full screen' for n in sysui):raise SystemExit(1)
+for n in sysui:
+ if n.get('text')=='Got it' and n.get('enabled')=='true':
+  a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds','')))
+  if c>a and d>b:print((a+c)//2,(b+d)//2);break
+else:raise SystemExit(1)
+PYD
+) || return 1
+  phase "dismiss Android first-use fullscreen hint at $coords"
+  adb exec-out screencap -p > "$out/immersive-hint.png"
+  cp "$1" "$out/immersive-hint.xml"
+  adb shell input tap $coords
+  sleep 1
+}
 dump(){
   local attempt
   phase "UI dump $1"
-  # Retry a transient null root during Android accessibility transitions.
-  # Always delete the remote file and validate a fresh, parseable app hierarchy.
-  for attempt in 1 2 3; do
+  # Each attempt requires a fresh parseable current app hierarchy. Store
+  # every foreign/failed window for diagnostics. No stale screenshots or XML.
+  for attempt in 1 2 3 4 5; do
     phase "UI dump $1 attempt $attempt"
     if adb shell rm -f /sdcard/nativeqa-smoke.xml &&
        adb shell uiautomator dump /sdcard/nativeqa-smoke.xml > "$out/$1-dump-$attempt.txt" 2>&1 &&
-       adb shell cat /sdcard/nativeqa-smoke.xml > "$out/$1.xml.tmp" 2>>"$out/$1-dump-$attempt.txt" &&
-       python3 - "$out/$1.xml.tmp" "$pkg" <<'PYD'
+       adb shell cat /sdcard/nativeqa-smoke.xml > "$out/$1-window-$attempt.xml" 2>>"$out/$1-dump-$attempt.txt"
+    then
+      if python3 - "$out/$1-window-$attempt.xml" "$pkg" <<'PYD'
 import sys,xml.etree.ElementTree as E
 r=E.parse(sys.argv[1]).getroot()
 assert r.tag=='hierarchy' and any(n.get('package')==sys.argv[2] for n in r.iter('node')), 'missing app hierarchy'
 PYD
-    then
-      mv "$out/$1.xml.tmp" "$out/$1.xml"
-      cp "$out/$1-dump-$attempt.txt" "$out/$1-dump.txt"
-      return 0
+      then
+        cp "$out/$1-window-$attempt.xml" "$out/$1.xml"
+        cp "$out/$1-dump-$attempt.txt" "$out/$1-dump.txt"
+        return 0
+      fi
+      if [ "$scenario" = stage ];then
+        dismiss_immersive_hint "$out/$1-window-$attempt.xml" || true
+      fi
     fi
-    rm -f "$out/$1.xml.tmp"
-    sleep 1
+    # Once the disconnected emulator itself is absent, retries cannot
+    # validate app behavior. Keep a distinct infrastructure error record.
+    if ! adb get-state > "$out/$1-adb-state-$attempt.txt" 2>&1;then
+      phase "ADB transport unavailable; retry current emulator only"
+      sleep 2
+    else
+      sleep 1
+    fi
   done
   return 1
 }
