@@ -30,6 +30,11 @@ class LabActivity : Activity() {
             modernBack = callback
         }
         LabJournal.event("activity.content_ready")
+        if(state?.getBoolean("lab.stage.open")==true)main?.restoreStage()
+    }
+    override fun onSaveInstanceState(outState:Bundle){
+        outState.putBoolean("lab.stage.open",main?.stageIsOpen()==true)
+        super.onSaveInstanceState(outState)
     }
     private fun exportDiagnostics(){
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {

@@ -19,7 +19,7 @@ internal class H37Motion {
         owned.forEach { (v,a) -> if(v.animation===a)v.clearAnimation() }
         owned.clear()
     }
-    fun enter(page:View,companions:List<View>){
+    fun enter(page:View,companions:List<View>,duration:Long=255L,localScene:Boolean=false){
         cancel()
         val token=generation
         val family=bag.next();val seed=Random.nextInt(1,1000001)
@@ -27,24 +27,25 @@ internal class H37Motion {
             override fun onPreDraw():Boolean{
                 if(page.viewTreeObserver.isAlive)page.viewTreeObserver.removeOnPreDrawListener(this)
                 if(token!=generation || !page.isShown) return true
-                animate(page,family,seed,false)
-                companions.forEachIndexed { i,v -> if(v.isShown)animate(v,family,seed+i*31+29,true) }
+                animate(page,family,seed,false,duration,localScene)
+                companions.forEachIndexed { i,v -> if(v.isShown)animate(v,family,seed+i*31+29,true,duration,localScene) }
                 LabJournal.event("p03.motion.family.${H37MotionMath.families[family]}")
-                page.postDelayed({if(token==generation)cancel()},295L)
+                page.postDelayed({if(token==generation)cancel()},duration+40L)
                 return true
             }
         })
         page.requestLayout()
     }
-    private fun animate(root:View,family:Int,seed:Int,subtle:Boolean){
-        val pos=IntArray(2);root.getLocationOnScreen(pos)
+    private fun animate(root:View,family:Int,seed:Int,subtle:Boolean,durationMs:Long,localScene:Boolean){
+        val pos=IntArray(2);if(!localScene)root.getLocationOnScreen(pos)
         if(root.width<=0||root.height<=0)return
         val rr=H37MotionMath.Rect(pos[0].toDouble(),pos[1].toDouble(),root.width.toDouble(),root.height.toDouble())
-        val clip=Rect();if(!root.getGlobalVisibleRect(clip))return
+        val clip=Rect();if(localScene)clip.set(0,0,root.width,root.height)else if(!root.getGlobalVisibleRect(clip))return
         val items=ArrayList<Item>()
         fun walk(v:View,parent:Item?,limit:Rect,depth:Int){
             if(depth>28||v.visibility!=View.VISIBLE||v.width<=0||v.height<=0)return
-            val pt=IntArray(2);v.getLocationOnScreen(pt)
+            val pt=IntArray(2)
+            if(localScene){var n=v;while(n!==root){pt[0]+=n.left;pt[1]+=n.top;n=n.parent as? View?:return}}else v.getLocationOnScreen(pt)
             val local=Rect(pt[0],pt[1],pt[0]+v.width,pt[1]+v.height)
             if(!Rect.intersects(local,limit))return
             val r=H37MotionMath.Rect(pt[0].toDouble(),pt[1].toDouble(),v.width.toDouble(),v.height.toDouble())
@@ -67,7 +68,7 @@ internal class H37Motion {
             val a=AnimationSet(true).apply{
                 addAnimation(ScaleAnimation(local.sx.toFloat(),1f,local.sy.toFloat(),1f,Animation.RELATIVE_TO_SELF,.5f,Animation.RELATIVE_TO_SELF,.5f))
                 addAnimation(TranslateAnimation(local.dx.toFloat(),0f,local.dy.toFloat(),0f))
-                duration=(255-world.delay).coerceAtLeast(80).toLong()
+                duration=(durationMs-world.delay).coerceAtLeast(80L)
                 startOffset=world.delay.toLong()
                 interpolator=curve
             }

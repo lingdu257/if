@@ -30,6 +30,7 @@ internal class H37WallpaperController(ctx:Context) {
     private val cache=H37WallpaperCache()
     private var generation=0L
     private var previewGeneration=0L
+    private var stageGeneration=0L
     private var closed=false
     private var requested=""
     private var mounted=""
@@ -83,8 +84,24 @@ internal class H37WallpaperController(ctx:Context) {
             }
         }
     }
+    fun stage(theme:String,target:ImageView,w:Int,h:Int){
+        if(closed||w<1||h<1)return
+        val seq=++stageGeneration
+        val index=index(theme)
+        val bake=H37BackgroundCatalog.bake(theme,index,w.toDouble(),h.toDouble())
+        executor.execute{
+            val result=runCatching{cache.get(theme,bake)}
+            target.post{
+                if(!closed&&seq==stageGeneration&&target.isAttachedToWindow){
+                    result.onSuccess{target.setImageBitmap(it);LabJournal.event("p03.stage.wallpaper.$theme.$index")}
+                        .onFailure{LabJournal.event("p03.stage.wallpaper_error.${it.javaClass.simpleName}")}
+                }
+            }
+        }
+    }
+    fun cancelStage(){stageGeneration++}
     fun cancelPreview(){previewGeneration++}
-    fun destroy(){closed=true;generation++;previewGeneration++;layer.animate().cancel();layer.setImageDrawable(null);executor.shutdownNow()}
+    fun destroy(){closed=true;generation++;previewGeneration++;stageGeneration++;layer.animate().cancel();layer.setImageDrawable(null);executor.shutdownNow()}
 }
 /** Exact source demo foreground proportions; actual parent modal is still a lab UI. */
 internal class H37WallpaperPreview(ctx:Context,private val theme:H37Theme):View(ctx){

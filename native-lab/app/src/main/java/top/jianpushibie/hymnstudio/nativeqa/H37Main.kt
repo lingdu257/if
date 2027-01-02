@@ -47,6 +47,8 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
     private val tapTimes=ArrayList<Long>()
     private val baseSizes=mutableMapOf<TextView,Float>()
         private var revealAnimator:ValueAnimator?=null
+    private var stage:H37StagePane?=null
+    private var stageMode=H37StageMode.entries[prefs.getInt("stageMode",0).coerceIn(0,2)]
     private var modal:FrameLayout?=null
     private var modalBack:(()->Unit)?=null
     private lateinit var cover:TextView
@@ -225,7 +227,8 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
         intArrayOf(R.id.btnExpPlay,R.id.musicPlay,R.id.musicPrev,R.id.musicNext).forEach{pending(it,"P04 音频")}
         s(R.id.musicSeek).isEnabled=false
         tap(R.id.r7Visual){showVisualSettings()}
-        intArrayOf(R.id.btnExpMin,R.id.musicWide).forEach{pending(it,"P06 窗口")}
+        pending(R.id.btnExpMin,"P06 窗口")
+        tap(R.id.musicWide){openStage()}
         intArrayOf(R.id.r7NavLibrary,R.id.r7NavReq,R.id.musicLibrary,R.id.musicRequests,R.id.musicSync,R.id.musicImport,R.id.musicFolder,R.id.v49Scope).forEach{pending(it,"P03/P07 曲库与征集")}
         pending(R.id.musicOffset,"P04 歌词校准");pending(R.id.appUpdate,"P08 热更新")
     }
@@ -514,6 +517,44 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
         preview.post(tick)
     }
     private fun closeModal(){wallpaper.cancelPreview();modal?.let{root.removeView(it)};modal=null;modalBack=null;motion.cancel()}
-    fun back():Boolean{if(modal!=null){val action=modalBack;if(action!=null)action()else closeModal();return true};if(tab!="score"){switchTab("score");return true};return false}
-    fun destroy(){closeModal();revealAnimator?.cancel();motion.cancel();wallpaper.destroy()}
+    fun stageIsOpen()=stage!=null
+    fun restoreStage(){root.post{if(stage==null&&root.isAttachedToWindow)openStage()}}
+    private fun stageBars(hide:Boolean){
+        if(Build.VERSION.SDK_INT>=30){
+            root.windowInsetsController?.let{c->
+                if(hide){c.systemBarsBehavior=WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE;c.hide(WindowInsets.Type.systemBars())}
+                else c.show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            root.systemUiVisibility=if(hide)View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+        }
+        root.requestApplyInsets()
+    }
+    private fun openStage(){
+        if(stage!=null)return
+        closeModal();revealAnimator?.cancel();motion.cancel()
+        val pane=H37StagePane(activity,theme,stageMode,
+            getGain={gainA to gainV},setGain={a,v->mix(a,v);LabJournal.event("p03.stage.mix.$a.$v")},
+            getLoop={loop},cycleLoop={loop=(loop+1)%4;prefs.edit().putInt("loop",loop).apply();render();LabJournal.event("p03.stage.loop.$loop")},
+            onMode={mode->stageMode=mode;prefs.edit().putInt("stageMode",mode.ordinal).apply()},
+            exit={closeStage()},
+            loadWallpaper={target,w,h->wallpaper.stage(theme.palette.key,target,w,h)},
+            openLibrary={toast("原生测试：P03 曲库界面尚未接入")},
+            unavailable={part->toast("原生测试：$part 尚未接入")})
+        stage=pane
+        ui.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        ui.visibility=View.INVISIBLE
+        root.addView(pane,FrameLayout.LayoutParams(-1,-1));stageBars(true)
+        LabJournal.event("p03.stage.open")
+    }
+    private fun closeStage(restoreBars:Boolean=true){
+        val pane=stage?:return
+        stage=null;pane.dispose();wallpaper.cancelStage();root.removeView(pane)
+        ui.visibility=View.VISIBLE;ui.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if(restoreBars){stageBars(false);render();applySystemBars()}
+        LabJournal.event("p03.stage.close")
+    }
+    fun back():Boolean{if(stage!=null){closeStage();return true};if(modal!=null){val action=modalBack;if(action!=null)action()else closeModal();return true};if(tab!="score"){switchTab("score");return true};return false}
+    fun destroy(){closeStage(false);closeModal();revealAnimator?.cancel();motion.cancel();wallpaper.destroy()}
 }

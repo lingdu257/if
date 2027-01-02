@@ -7,8 +7,8 @@ android {
         minSdk = 24
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 4
-        versionName = "0.4.0-P03C-lab"
+        versionCode = 5
+        versionName = "0.5.0-P03D-lab"
         val sha = providers.environmentVariable("GITHUB_SHA").orNull
             ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "local"
         buildConfigField("String","LAB_COMMIT", "\"$sha\"")

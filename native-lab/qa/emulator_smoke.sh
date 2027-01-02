@@ -42,11 +42,29 @@ sleep 2
 adb shell pidof "$pkg" | tee "$out/pid.txt"
 test -s "$out/pid.txt"
 dump(){
+  local attempt
   phase "UI dump $1"
-  adb shell rm -f /sdcard/nativeqa-smoke.xml
-  adb shell uiautomator dump /sdcard/nativeqa-smoke.xml | tee "$out/$1-dump.txt"
-  adb shell cat /sdcard/nativeqa-smoke.xml > "$out/$1.xml"
-  test -s "$out/$1.xml"
+  # Retry a transient null root during Android accessibility transitions.
+  # Always delete the remote file and validate a fresh, parseable app hierarchy.
+  for attempt in 1 2 3; do
+    phase "UI dump $1 attempt $attempt"
+    if adb shell rm -f /sdcard/nativeqa-smoke.xml &&
+       adb shell uiautomator dump /sdcard/nativeqa-smoke.xml > "$out/$1-dump-$attempt.txt" 2>&1 &&
+       adb shell cat /sdcard/nativeqa-smoke.xml > "$out/$1.xml.tmp" 2>>"$out/$1-dump-$attempt.txt" &&
+       python3 - "$out/$1.xml.tmp" "$pkg" <<'PYD'
+import sys,xml.etree.ElementTree as E
+r=E.parse(sys.argv[1]).getroot()
+assert r.tag=='hierarchy' and any(n.get('package')==sys.argv[2] for n in r.iter('node')), 'missing app hierarchy'
+PYD
+    then
+      mv "$out/$1.xml.tmp" "$out/$1.xml"
+      cp "$out/$1-dump-$attempt.txt" "$out/$1-dump.txt"
+      return 0
+    fi
+    rm -f "$out/$1.xml.tmp"
+    sleep 1
+  done
+  return 1
 }
 journal(){
   phase "checkpoint journal $1"
@@ -83,7 +101,22 @@ PY2
   adb shell input tap $coords
   sleep .7
 }
-scenario=${1:?core, theme or help}
+tap_desc(){
+  local coords
+  coords=$(python3 - "$out/$1.xml" "$2" <<'PYD'
+import sys,re,xml.etree.ElementTree as E
+for n in E.parse(sys.argv[1]).iter('node'):
+ if n.get('content-desc')==sys.argv[2] and n.get('clickable')=='true':
+  a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds','')))
+  if c>a and d>b:print((a+c)//2,(b+d)//2);break
+else:raise SystemExit("missing description "+sys.argv[2])
+PYD
+)
+  phase "tap $2 at $coords"
+  adb shell input tap $coords
+  sleep .8
+}
+scenario=${1:?core, theme, help or stage}
 dump score
 grep -Fq "$pkg:id/musicTitle" "$out/score.xml"
 grep -Fq "$pkg:id/tabBtnScore" "$out/score.xml"
@@ -158,6 +191,44 @@ help)
   adb shell input keyevent KEYCODE_BACK
   sleep .7
   ;;
+stage)
+  tap score musicWide
+  dump vinyl
+  grep -Fq '黑胶剧场' "$out/vinyl.xml"
+  grep -Fq '双轨混音' "$out/vinyl.xml"
+  grep -Fq '暂无同步歌词' "$out/vinyl.xml"
+  adb exec-out screencap -p > "$out/stage-vinyl.png"
+  tap_desc vinyl 跟唱
+  dump gain
+  grep -Fq '人声音量  20%' "$out/gain.xml"
+  tap_desc gain 画报词
+  dump poster
+  grep -Fq '典藏画报' "$out/poster.xml"
+  grep -Fq '人声 20%' "$out/poster.xml"
+  adb exec-out screencap -p > "$out/stage-poster.png"
+  tap_desc poster 纯净屏
+  dump worship
+  grep -Fq '暂无同步歌词' "$out/worship.xml"
+  grep -Fq 'content-desc="黑胶台"' "$out/worship.xml"
+  adb exec-out screencap -p > "$out/stage-worship.png"
+  tap_desc worship 顺序
+  dump loop
+  grep -Fq 'content-desc="循环播放"' "$out/loop.xml"
+  adb shell input keyevent KEYCODE_BACK
+  sleep .8
+  dump restored
+  grep -Fq "$pkg:id/musicTitle" "$out/restored.xml"
+  tap restored musicWide
+  dump reopened
+  grep -Fq 'content-desc="黑胶台"' "$out/reopened.xml"
+  grep -Fq 'content-desc="循环播放"' "$out/reopened.xml"
+  tap_desc reopened 黑胶台
+  dump back_vinyl
+  grep -Fq '人声音量  20%' "$out/back_vinyl.xml"
+  tap_desc back_vinyl 退出全屏
+  dump exited
+  grep -Fq "$pkg:id/musicTitle" "$out/exited.xml"
+  ;;
 *) echo "Unknown scenario $scenario";exit 1;;
 esac
 journal diagnostics
@@ -178,9 +249,15 @@ if sys.argv[2]=='core':
 elif sys.argv[2]=='theme':
  assert {'p03.tab.metro','p03.tab.score','p03.theme.warm'} <= e,e
  assert any(x.startswith('p03.wallpaper.rendered.warm.') for x in e),e
+elif sys.argv[2]=='stage':
+ assert {'p03.stage.open','p03.stage.layout.0','p03.stage.layout.1','p03.stage.layout.2','p03.stage.mix.100.20','p03.stage.loop.1','p03.stage.close','activity.back_invoked'} <= e,e
+ assert sum(x['event']=='p03.stage.open' for x in r)==2
+ assert sum(x['event']=='p03.stage.close' for x in r)==2
+ assert any(x.startswith('p03.stage.wallpaper.cyber.') for x in e),e
+ assert not any(x.startswith('p03.stage.wallpaper_error.') for x in e),e
 else:
  assert {'p03.help.tab.0','p03.help.tab.1','p03.help.tab.2','activity.back_invoked'} <= e,e
-print('PASS-E P03C scenario',sys.argv[2],'; not full visual parity')
+print('PASS-E P03D scenario',sys.argv[2],'; not full visual parity')
 PY2
 adb shell pidof "$pkg" | tee "$out/pid-verified.txt"
 test -s "$out/pid-verified.txt"

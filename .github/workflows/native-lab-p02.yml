@@ -1,4 +1,4 @@
-name: NativeQA P03C source-derived shell checks
+name: NativeQA P03D source-derived shell checks
 on:
   push:
     branches: [native-v53-lab-20270101]
@@ -47,7 +47,7 @@ jobs:
           apk=native-lab/app/build/outputs/apk/debug/app-debug.apk
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/aapt" dump badging "$apk" | tee "$out/badging.txt"
-          grep -F "package: name='top.jianpushibie.hymnstudio.nativeqa' versionCode='4'" "$out/badging.txt"
+          grep -F "package: name='top.jianpushibie.hymnstudio.nativeqa' versionCode='5'" "$out/badging.txt"
           "$bt/aapt" dump permissions "$apk" | tee "$out/permissions.txt"
           ! grep -E 'uses-permission|permission: ' "$out/permissions.txt"
           "$bt/apksigner" verify --verbose --print-certs "$apk" | tee "$out/signature.txt"
@@ -65,14 +65,14 @@ jobs:
           sha256sum native-lab/qa-input/*.apk > native-lab/qa-input/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: NativeQA-P03C-internal-test-inputs-${{ github.sha }}
+          name: NativeQA-P03D-internal-test-inputs-${{ github.sha }}
           path: native-lab/qa-input/
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NativeQA-P03C-build-evidence-${{ github.sha }}
+          name: NativeQA-P03D-build-evidence-${{ github.sha }}
           path: |
             native-lab/qa-evidence/
             native-lab/app/build/test-results/
@@ -87,14 +87,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [core, theme, help, raster]
+        scenario: [core, theme, help, raster, stage]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          name: NativeQA-P03C-internal-test-inputs-${{ github.sha }}
+          name: NativeQA-P03D-internal-test-inputs-${{ github.sha }}
           path: native-lab/qa-input
       - name: Verify and stage test binaries
         run: |
@@ -119,11 +119,11 @@ jobs:
           disable-animations: false
           emulator-boot-timeout: 240
           script: |
-            if [ "${{ matrix.scenario }}" = raster ]; then timeout -k 20s 180s bash native-lab/qa/wallpaper_raster.sh; else timeout -k 60s 180s bash native-lab/qa/emulator_smoke.sh "${{ matrix.scenario }}"; fi
+            if [ "${{ matrix.scenario }}" = raster ]; then timeout -k 20s 180s bash native-lab/qa/wallpaper_raster.sh; else timeout -k 60s 240s bash native-lab/qa/emulator_smoke.sh "${{ matrix.scenario }}"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NativeQA-P03C-evidence-${{ matrix.scenario }}-${{ github.sha }}
+          name: NativeQA-P03D-evidence-${{ matrix.scenario }}-${{ github.sha }}
           path: native-lab/qa-evidence/
           if-no-files-found: warn
           retention-days: 14
@@ -135,18 +135,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: NativeQA-P03C-internal-test-inputs-${{ github.sha }}
+          name: NativeQA-P03D-internal-test-inputs-${{ github.sha }}
           path: native-lab/qa-input
       - name: Package only fully verified increment
         run: |
           sha256sum -c native-lab/qa-input/SHA256SUMS
           mkdir -p native-lab/qa-delivery
-          name="HymnStudio-NativeQA-P03C-${GITHUB_SHA:0:8}.apk"
+          name="HymnStudio-NativeQA-P03D-${GITHUB_SHA:0:8}.apk"
           cp native-lab/qa-input/app-debug.apk "native-lab/qa-delivery/$name"
           sha256sum "native-lab/qa-delivery/$name" > native-lab/qa-delivery/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: HymnStudio-NativeQA-P03C-${{ github.sha }}
+          name: HymnStudio-NativeQA-P03D-${{ github.sha }}
           path: native-lab/qa-delivery/
           if-no-files-found: error
           retention-days: 14
