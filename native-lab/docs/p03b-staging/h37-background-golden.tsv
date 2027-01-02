@@ -1,0 +1,16 @@
+resolve	cyber	-	1	random	1	7	-
+resolve	cyber	-	1	random	1	7	-
+resolve	unknown	-	1	random	1	7	-
+resolve	warm	-	6	random	1	6	-
+configure	3	-	-	3	1	6	-
+resolve	cyber	-	3	3	1	6	-
+reroll	cyber	-	2	random	2	6	random
+resolve	cyber	-	2	random	2	6	random
+configure	song	-	-	song	2	6	random
+song	cyber	song1	true	song	0	6	random
+song	warm	song1	false	song	0	6	random
+song	warm	song2	true	song	0	4	random
+reroll	warm	-	5	song	0	5	song
+song	warm		false	song	0	5	song
+configure	invalid	-	-	random	0	5	song
+name	warm	-	大漠星夜金沙	random	0	5	song
