@@ -4,6 +4,25 @@ pkg=top.jianpushibie.hymnstudio.nativeqa
 apk=native-lab/app/build/outputs/apk/debug/app-debug.apk
 out=native-lab/qa-evidence
 mkdir -p "$out"
+# Preserve diagnostic evidence even when the app dies before its first UI dump.
+# Test-only emulator with no live accounts or user data.
+capture_exit(){
+  local result=$?
+  trap - EXIT
+  set +e
+  adb logcat -d -b crash > "$out/crashes.txt" 2>&1
+  adb logcat -d -v threadtime -s AndroidRuntime:E ActivityTaskManager:I ActivityManager:I > "$out/android-runtime.txt" 2>&1
+  adb shell run-as "$pkg" cat files/lab-diagnostics/active.jsonl > "$out/diagnostics-final.jsonl" 2>&1
+  adb shell pidof "$pkg" > "$out/pid-final.txt" 2>&1
+  if (( result != 0 )); then
+    adb exec-out screencap -p > "$out/failure.png" 2>/dev/null
+    echo "Smoke failed, exit=$result. Crash evidence:"
+    tail -100 "$out/crashes.txt"
+    tail -30 "$out/diagnostics-final.jsonl"
+  fi
+  exit "$result"
+}
+trap capture_exit EXIT
 adb shell getprop ro.build.version.sdk | tr -d '\r' | tee "$out/api.txt" | grep -x 36
 adb logcat -c
 adb install -r "$apk" | tee "$out/install.txt" | grep -x Success
@@ -31,13 +50,13 @@ PY
   sleep 0.7
 }
 dump score
-grep -F "$pkg:id/musicTitle" "$out/score.xml"
-grep -F "$pkg:id/tabBtnScore" "$out/score.xml"
-grep -F '未选择诗歌' "$out/score.xml"
+grep -Fq "$pkg:id/musicTitle" "$out/score.xml"
+grep -Fq "$pkg:id/tabBtnScore" "$out/score.xml"
+grep -Fq '未选择诗歌' "$out/score.xml"
 adb exec-out screencap -p > "$out/score.png"
 tap score tabBtnMetro
 dump metro
-grep -F "$pkg:id/tvBigBpm" "$out/metro.xml"
+grep -Fq "$pkg:id/tvBigBpm" "$out/metro.xml"
 adb exec-out screencap -p > "$out/metro.png"
 tap metro btnPlus5
 dump bpm
@@ -64,15 +83,15 @@ dump warm
 adb exec-out screencap -p > "$out/warm.png"
 tap warm tabBtnScore
 dump score_warm
-grep -F "$pkg:id/musicTitle" "$out/score_warm.xml"
+grep -Fq "$pkg:id/musicTitle" "$out/score_warm.xml"
 adb exec-out screencap -p > "$out/score-warm.png"
 tap score_warm tabBtnMetro
 dump metro_warm
-grep -F "$pkg:id/tvBigBpm" "$out/metro_warm.xml" >/dev/null
+grep -Fq "$pkg:id/tvBigBpm" "$out/metro_warm.xml" >/dev/null
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 dump back_score
-grep -F "$pkg:id/musicTitle" "$out/back_score.xml" >/dev/null
+grep -Fq "$pkg:id/musicTitle" "$out/back_score.xml" >/dev/null
 adb shell input keyevent KEYCODE_HOME
 sleep 1
 adb shell am start -W -n "$pkg/.LabActivity" > "$out/resume.txt"

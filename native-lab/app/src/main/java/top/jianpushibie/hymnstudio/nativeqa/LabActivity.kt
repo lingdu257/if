@@ -13,8 +13,11 @@ class LabActivity : Activity() {
         super.onCreate(state)
         LabJournal.event("activity.create")
         if(android.os.Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false)
+        LabJournal.event("p03.native.construct.begin")
         main=H37Main(this){exportDiagnostics()}
+        LabJournal.event("p03.native.construct.end")
         setContentView(main!!.create())
+        LabJournal.event("p03.native.set_content_view.end")
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             val callback = android.window.OnBackInvokedCallback {
                 LabJournal.event("activity.back_invoked")

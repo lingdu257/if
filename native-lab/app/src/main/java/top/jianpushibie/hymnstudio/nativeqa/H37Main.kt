@@ -86,10 +86,16 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
             }
             insets
         }
+        LabJournal.event("p03.native.structure.begin")
         installRuntimeStructure()
+        LabJournal.event("p03.native.structure.end")
         walk(ui){ if(it is TextView){baseSizes[it]=it.textSize} }
+        LabJournal.event("p03.native.bind.begin")
         bind()
+        LabJournal.event("p03.native.bind.end")
+        LabJournal.event("p03.native.render.begin")
         render()
+        LabJournal.event("p03.native.render.end")
         switchTab(tab,false)
         root.post{root.requestApplyInsets()}
         return root
