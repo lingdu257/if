@@ -4,18 +4,25 @@ pkg=top.jianpushibie.hymnstudio.nativeqa
 apk=native-lab/app/build/outputs/apk/debug/app-debug.apk
 out=native-lab/qa-evidence
 mkdir -p "$out"
+# The emulator transport or UIAutomator may hang. Bound each actual command so
+# an unresponsive test records evidence, rather than blocking CI indefinitely.
+adb_bin=$(command -v adb)
+adb(){ timeout -k 5s 30s "$adb_bin" "$@"; }
+phase(){ printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$out/steps.txt"; }
+trap 'exit 124' TERM INT
 # Preserve diagnostic evidence even when the app dies before its first UI dump.
 # Test-only emulator with no live accounts or user data.
 capture_exit(){
   local result=$?
   trap - EXIT
   set +e
-  adb logcat -d -b crash > "$out/crashes.txt" 2>&1
-  adb logcat -d -v threadtime -s AndroidRuntime:E ActivityTaskManager:I ActivityManager:I > "$out/android-runtime.txt" 2>&1
-  adb shell run-as "$pkg" cat files/lab-diagnostics/active.jsonl > "$out/diagnostics-final.jsonl" 2>&1
-  adb shell pidof "$pkg" > "$out/pid-final.txt" 2>&1
+  phase "capture_exit status=$result"
+  timeout -k 2s 8s "$adb_bin" logcat -d -b crash > "$out/crashes.txt" 2>&1
+  timeout -k 2s 8s "$adb_bin" logcat -d -v threadtime -s AndroidRuntime:E ActivityTaskManager:I ActivityManager:I > "$out/android-runtime.txt" 2>&1
+  timeout -k 2s 8s "$adb_bin" shell run-as "$pkg" cat files/lab-diagnostics/active.jsonl > "$out/diagnostics-final.jsonl" 2>&1
+  timeout -k 2s 8s "$adb_bin" shell pidof "$pkg" > "$out/pid-final.txt" 2>&1
   if (( result != 0 )); then
-    adb exec-out screencap -p > "$out/failure.png" 2>/dev/null
+    timeout -k 2s 8s "$adb_bin" exec-out screencap -p > "$out/failure.png" 2>/dev/null
     echo "Smoke failed, exit=$result. Crash evidence:"
     tail -100 "$out/crashes.txt"
     tail -30 "$out/diagnostics-final.jsonl"
@@ -23,17 +30,23 @@ capture_exit(){
   exit "$result"
 }
 trap capture_exit EXIT
+phase "verify emulator transport"
 adb shell getprop ro.build.version.sdk | tr -d '\r' | tee "$out/api.txt" | grep -x 36
 adb logcat -c
+phase "install debug package"
 adb install -r "$apk" | tee "$out/install.txt" | grep -x Success
+phase "cold launch"
 adb shell am start -W -n "$pkg/.LabActivity" | tee "$out/start.txt"
 grep -F 'Status: ok' "$out/start.txt"
 sleep 2
 adb shell pidof "$pkg" | tee "$out/pid.txt"
 test -s "$out/pid.txt"
 dump(){
-  adb shell uiautomator dump /sdcard/nativeqa-smoke.xml >/dev/null
+  phase "UI dump $1"
+  adb shell rm -f /sdcard/nativeqa-smoke.xml
+  adb shell uiautomator dump /sdcard/nativeqa-smoke.xml | tee "$out/$1-dump.txt"
   adb shell cat /sdcard/nativeqa-smoke.xml > "$out/$1.xml"
+  test -s "$out/$1.xml"
 }
 tap(){
   local coords
@@ -46,6 +59,7 @@ for n in E.parse(sys.argv[1]).iter('node'):
 else:raise SystemExit("missing target "+sys.argv[2])
 PY
 )
+  phase "tap $2 at $coords"
   adb shell input tap $coords
   sleep 0.7
 }
@@ -74,6 +88,7 @@ a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
 print((a+c)//2,int(b+(d-b)*.8),(a+c)//2,int(b+(d-b)*.27))
 PY
 )
+  phase "scroll to theme row attempt $i"
   adb shell input swipe $coords 450
   sleep .45
   dump bpm

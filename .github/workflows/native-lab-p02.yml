@@ -63,6 +63,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: API36 emulator isolated installation and lifecycle
+        timeout-minutes: 9
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -71,7 +72,8 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: false
-          script: bash native-lab/qa/emulator_smoke.sh
+          emulator-boot-timeout: 240
+          script: timeout -k 60s 240s bash native-lab/qa/emulator_smoke.sh
       - name: Package only verified experiment
         run: |
           mkdir -p native-lab/qa-delivery
