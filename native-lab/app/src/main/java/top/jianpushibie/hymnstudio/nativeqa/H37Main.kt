@@ -442,7 +442,7 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
         }
         box.addView(head,LinearLayout.LayoutParams(-1,-2))
         val body=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL}
-        val scroll=ScrollView(activity).apply{isFillViewport=false;addView(body,ScrollView.LayoutParams(-1,-2))}
+        val scroll=ScrollView(activity).apply{isFillViewport=false;addView(body,FrameLayout.LayoutParams(-1,-2))}
         box.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         shade.addView(box,FrameLayout.LayoutParams(-1, (root.height*.84f).roundToInt().coerceAtLeast(d(260.0)),Gravity.CENTER).apply{
             leftMargin=d(22.0);rightMargin=d(22.0)
