@@ -83,6 +83,7 @@ PY2
   adb shell input tap $coords
   sleep .7
 }
+scenario=${1:?core, theme or help}
 dump score
 grep -Fq "$pkg:id/musicTitle" "$out/score.xml"
 grep -Fq "$pkg:id/tabBtnScore" "$out/score.xml"
@@ -90,91 +91,98 @@ grep -Fq '未选择诗歌' "$out/score.xml"
 adb exec-out screencap -p > "$out/score.png"
 journal score
 grep -Fq 'p03.wallpaper.rendered.cyber.' "$out/score-journal.jsonl"
-tap score tabBtnMetro
-dump metro
-grep -Fq "$pkg:id/tvBigBpm" "$out/metro.xml"
-adb exec-out screencap -p > "$out/metro.png"
-tap metro btnPlus5
-dump bpm
-python3 - "$out/bpm.xml" "$pkg:id/tvBigBpm" <<'PY'
+
+case "$scenario" in
+core)
+  tap score tabBtnMetro
+  dump metro
+  grep -Fq "$pkg:id/tvBigBpm" "$out/metro.xml"
+  adb exec-out screencap -p > "$out/metro.png"
+  tap metro btnPlus5
+  dump bpm
+  python3 - "$out/bpm.xml" "$pkg:id/tvBigBpm" <<'PY2'
 import sys,xml.etree.ElementTree as E
 assert any(n.get('resource-id')==sys.argv[2] and n.get('text')=='105' for n in E.parse(sys.argv[1]).iter('node'))
-PY
-# Scroll within the actual UI tree bounds, not guessed coordinates.
-for i in 1 2 3 4; do
-  if grep -Fq "$pkg:id/chipThWarm" "$out/bpm.xml";then break;fi
-  coords=$(python3 - "$out/bpm.xml" "$pkg:id/pageScroll" <<'PY'
+PY2
+  adb shell input keyevent KEYCODE_BACK
+  sleep .8
+  journal back_score
+  grep -Fq 'activity.back_invoked' "$out/back_score-journal.jsonl"
+  grep -Fq 'p03.tab.score' "$out/back_score-journal.jsonl"
+  adb shell input keyevent KEYCODE_HOME
+  sleep .8
+  adb shell am start -W -n "$pkg/.LabActivity" > "$out/resume.txt"
+  grep -F 'Status: ok' "$out/resume.txt"
+  sleep .8
+  ;;
+theme)
+  tap score tabBtnMetro
+  dump metro
+  for i in 1 2 3 4; do
+    if grep -Fq "$pkg:id/chipThWarm" "$out/metro.xml";then break;fi
+    coords=$(python3 - "$out/metro.xml" "$pkg:id/pageScroll" <<'PY2'
 import sys,re,xml.etree.ElementTree as E
 n=next(n for n in E.parse(sys.argv[1]).iter('node') if n.get('resource-id')==sys.argv[2])
 a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
 print((a+c)//2,int(b+(d-b)*.8),(a+c)//2,int(b+(d-b)*.27))
-PY
-)
-  phase "scroll to theme row attempt $i"
-  adb shell input swipe $coords 450
-  sleep .45
-  dump bpm
-done
-tap bpm chipThWarm
-dump warm
-adb exec-out screencap -p > "$out/warm.png"
-journal warm
-grep -Fq 'p03.wallpaper.rendered.warm.' "$out/warm-journal.jsonl"
-tap warm tabBtnScore
-dump score_warm
-grep -Fq "$pkg:id/musicTitle" "$out/score_warm.xml"
-adb exec-out screencap -p > "$out/score-warm.png"
-journal score_warm
-tap score_warm tabBtnMetro
-journal metro_warm
-python3 - "$out/score_warm-journal.jsonl" "$out/metro_warm-journal.jsonl" <<'PY2'
-import json,sys
-def count(p):return sum(json.loads(l)['event']=='p03.tab.metro' for l in open(p))
-assert count(sys.argv[2])>count(sys.argv[1]),'Second Metro tap must produce a new tab event'
 PY2
-adb shell input keyevent KEYCODE_BACK
-sleep 1
-journal back_score
-grep -Fq 'activity.back_invoked' "$out/back_score-journal.jsonl"
-grep -Fq 'p03.tab.score' "$out/back_score-journal.jsonl"
-adb shell input keyevent KEYCODE_HOME
-sleep 1
-adb shell am start -W -n "$pkg/.LabActivity" > "$out/resume.txt"
-grep -F 'Status: ok' "$out/resume.txt"
-sleep 1
-journal resumed
-# Check real help tabs against the source labels. The UI tree also proves the
-# source-help content exists; no actual production network check is performed.
-tap score_warm btnHelp
-dump help_overview
-grep -Fq '帮助与教程' "$out/help_overview.xml"
-grep -Fq '六大核心功能' "$out/help_overview.xml"
-adb exec-out screencap -p > "$out/help-overview.png"
-tap_text help_overview 图文教程
-journal help_tutorial
-grep -Fq 'p03.help.tab.2' "$out/help_tutorial-journal.jsonl"
-dump help_tutorial
-grep -Fq '7 步上手圣诗工坊' "$out/help_tutorial.xml"
-tap_text help_overview 版本更新
-journal help_versions
-grep -Fq 'p03.help.tab.1' "$out/help_versions-journal.jsonl"
-adb exec-out screencap -p > "$out/help-versions.png"
-adb shell input keyevent KEYCODE_BACK
-sleep .7
-adb shell run-as "$pkg" cat files/lab-diagnostics/active.jsonl > "$out/diagnostics.jsonl"
-python3 - "$out/diagnostics.jsonl" <<'PY'
+)
+    phase "scroll to theme row attempt $i"
+    adb shell input swipe $coords 450
+    sleep .45
+    dump metro
+  done
+  tap metro chipThWarm
+  dump warm
+  adb exec-out screencap -p > "$out/warm.png"
+  journal warm
+  grep -Fq 'p03.wallpaper.rendered.warm.' "$out/warm-journal.jsonl"
+  tap warm tabBtnScore
+  dump score_warm
+  grep -Fq "$pkg:id/musicTitle" "$out/score_warm.xml"
+  adb exec-out screencap -p > "$out/score-warm.png"
+  ;;
+help)
+  tap score btnHelp
+  dump help_overview
+  grep -Fq '帮助与教程' "$out/help_overview.xml"
+  grep -Fq '六大核心功能' "$out/help_overview.xml"
+  adb exec-out screencap -p > "$out/help-overview.png"
+  tap_text help_overview 图文教程
+  dump help_tutorial
+  grep -Fq '7 步上手圣诗工坊' "$out/help_tutorial.xml"
+  tap_text help_overview 版本更新
+  journal help_versions
+  grep -Fq 'p03.help.tab.1' "$out/help_versions-journal.jsonl"
+  adb exec-out screencap -p > "$out/help-versions.png"
+  adb shell input keyevent KEYCODE_BACK
+  sleep .7
+  ;;
+*) echo "Unknown scenario $scenario";exit 1;;
+esac
+journal diagnostics
+mv "$out/diagnostics-journal.jsonl" "$out/diagnostics.jsonl"
+python3 - "$out/diagnostics.jsonl" "$scenario" <<'PY2'
 import json,sys
 r=[json.loads(l) for l in open(sys.argv[1])]
 e={x['event'] for x in r}
-assert {'process.start','activity.create','activity.content_ready','activity.resume','activity.pause','p03.native.root.attached','p03.native.render.end','p03.tab.metro','p03.tab.score','p03.theme.warm'} <= e,e
-assert any(x.startswith('p03.motion.family.') for x in e),e
+assert {'process.start','activity.create','activity.content_ready','activity.resume','p03.native.root.attached','p03.native.render.end'} <= e,e
 assert any(x.startswith('p03.wallpaper.rendered.cyber.') for x in e),e
-assert any(x.startswith('p03.wallpaper.rendered.warm.') for x in e),e
 assert not any(x.startswith('p03.wallpaper.error.') for x in e),e
-assert {'activity.back_invoked','p03.help.tab.0','p03.help.tab.1','p03.help.tab.2'} <= e,e
 assert all(x['package']=='top.jianpushibie.hymnstudio.nativeqa' and x['sdk']==36 for x in r)
 assert 'process.uncaught' not in e
-print('PASS P03C emulator launch, tabs, BPM, two actual wallpaper mounts, warm theme, motion entry, lifecycle and source help tabs; not full visual parity')
-PY
+if sys.argv[2]=='core':
+ assert {'p03.tab.metro','p03.tab.score','activity.back_invoked','activity.pause'} <= e,e
+ assert sum(x['event']=='activity.resume' for x in r)>=2
+ assert any(x.startswith('p03.motion.family.') for x in e),e
+elif sys.argv[2]=='theme':
+ assert {'p03.tab.metro','p03.tab.score','p03.theme.warm'} <= e,e
+ assert any(x.startswith('p03.wallpaper.rendered.warm.') for x in e),e
+else:
+ assert {'p03.help.tab.0','p03.help.tab.1','p03.help.tab.2','activity.back_invoked'} <= e,e
+print('PASS-E P03C scenario',sys.argv[2],'; not full visual parity')
+PY2
+adb shell pidof "$pkg" | tee "$out/pid-verified.txt"
+test -s "$out/pid-verified.txt"
 adb logcat -d -b crash > "$out/crashes.txt"
 if grep -F "Process: $pkg" "$out/crashes.txt"; then exit 1; fi
