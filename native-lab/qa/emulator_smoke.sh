@@ -68,6 +68,21 @@ PY
   adb shell input tap $coords
   sleep 0.7
 }
+tap_text(){
+  local coords
+  coords=$(python3 - "$out/$1.xml" "$2" <<'PY2'
+import sys,re,xml.etree.ElementTree as E
+for n in E.parse(sys.argv[1]).iter('node'):
+ if n.get('text')==sys.argv[2]:
+  a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds','')))
+  if c>a and d>b:print((a+c)//2,(b+d)//2);break
+else:raise SystemExit("missing text "+sys.argv[2])
+PY2
+)
+  phase "tap text $2 at $coords"
+  adb shell input tap $coords
+  sleep .7
+}
 dump score
 grep -Fq "$pkg:id/musicTitle" "$out/score.xml"
 grep -Fq "$pkg:id/tabBtnScore" "$out/score.xml"
@@ -127,6 +142,25 @@ sleep 1
 adb shell am start -W -n "$pkg/.LabActivity" > "$out/resume.txt"
 grep -F 'Status: ok' "$out/resume.txt"
 sleep 1
+journal resumed
+# Check real help tabs against the source labels. The UI tree also proves the
+# source-help content exists; no actual production network check is performed.
+tap score_warm btnHelp
+dump help_overview
+grep -Fq '帮助与教程' "$out/help_overview.xml"
+grep -Fq '六大核心功能' "$out/help_overview.xml"
+adb exec-out screencap -p > "$out/help-overview.png"
+tap_text help_overview 图文教程
+journal help_tutorial
+grep -Fq 'p03.help.tab.2' "$out/help_tutorial-journal.jsonl"
+dump help_tutorial
+grep -Fq '7 步上手圣诗工坊' "$out/help_tutorial.xml"
+tap_text help_overview 版本更新
+journal help_versions
+grep -Fq 'p03.help.tab.1' "$out/help_versions-journal.jsonl"
+adb exec-out screencap -p > "$out/help-versions.png"
+adb shell input keyevent KEYCODE_BACK
+sleep .7
 adb shell run-as "$pkg" cat files/lab-diagnostics/active.jsonl > "$out/diagnostics.jsonl"
 python3 - "$out/diagnostics.jsonl" <<'PY'
 import json,sys
@@ -137,10 +171,10 @@ assert any(x.startswith('p03.motion.family.') for x in e),e
 assert any(x.startswith('p03.wallpaper.rendered.cyber.') for x in e),e
 assert any(x.startswith('p03.wallpaper.rendered.warm.') for x in e),e
 assert not any(x.startswith('p03.wallpaper.error.') for x in e),e
-assert 'activity.back_invoked' in e,e
+assert {'activity.back_invoked','p03.help.tab.0','p03.help.tab.1','p03.help.tab.2'} <= e,e
 assert all(x['package']=='top.jianpushibie.hymnstudio.nativeqa' and x['sdk']==36 for x in r)
 assert 'process.uncaught' not in e
-print('PASS P03B emulator launch, tabs, BPM, two actual wallpaper mounts, warm theme, motion entry and lifecycle; not full visual parity')
+print('PASS P03C emulator launch, tabs, BPM, two actual wallpaper mounts, warm theme, motion entry, lifecycle and source help tabs; not full visual parity')
 PY
 adb logcat -d -b crash > "$out/crashes.txt"
 if grep -F "Process: $pkg" "$out/crashes.txt"; then exit 1; fi

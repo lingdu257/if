@@ -6,8 +6,9 @@ android {
         applicationId = "top.jianpushibie.hymnstudio.nativeqa"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-P03B-lab"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 4
+        versionName = "0.4.0-P03C-lab"
         val sha = providers.environmentVariable("GITHUB_SHA").orNull
             ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "local"
         buildConfigField("String","LAB_COMMIT", "\"$sha\"")
@@ -24,4 +25,8 @@ android {
     }
 }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+}

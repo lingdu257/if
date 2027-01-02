@@ -358,7 +358,7 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
         actions.forEach{(id,name,caption)->chip(id,id==R.id.musicRequests);icon(id,"cg:$name",caption,16.0)}
         chip(R.id.musicLoop,loop!=0);icon(R.id.musicLoop,"cg:"+listOf("act_loop","act_loop","act_loop_one","act_shuffle")[loop],listOf("顺序","循环播放","单曲","随机")[loop],16.0)
         chip(R.id.v49Scope,false);chip(R.id.btnJianpu,jianpu);label(R.id.btnJianpu,if(jianpu)"简谱 开"else"简谱 关")
-        label(R.id.appUpdateInfo,"原生测试 P03-B · H37 界面迁移中")
+        label(R.id.appUpdateInfo,"原生测试 P03-C · H37 界面迁移中")
         t(R.id.lyricNow).setTextColor(if(theme.palette.light)c("textPrimary")else Color.parseColor("#F4FAFF"))
         t(R.id.lyricNow).setShadowLayer(d(if(theme.palette.light)2.0 else 7.0).toFloat(),0f,d(1.0).toFloat(),if(theme.palette.light)0x1A000000 else (c("textAccent") and 0xffffff) or 0x73000000)
         renderBpm();renderBeat();renderMix();applyFont();nav()
@@ -418,16 +418,15 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
     private fun showDiagnostics(){
         if(modal!=null)return
         val shade=FrameLayout(activity).apply{setBackgroundColor(0x8C000000.toInt());isClickable=true}
-        val box=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL;setPadding(d(16.0),d(16.0),d(16.0),d(16.0));background=theme.card(24.0)}
-        fun row(text:String,size:Float,action:(()->Unit)?=null){
-            val t=TextView(activity).apply{this.text=text;textSize=size;setTextColor(c("textPrimary"));setPadding(d(12.0),d(10.0),d(12.0),d(10.0))}
-            if(action!=null){t.background=theme.chip(false);t.setOnClickListener{action()}}
-            box.addView(t,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=d(6.0)})
+        val box=LinearLayout(activity).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(d(16.0),d(16.0),d(16.0),d(16.0));background=theme.card(24.0)
         }
-        row("使用帮助",22f);row("P03-B 独立界面实验。完整帮助与真实功能仍在迁移。",13f)
-        row("导出本地诊断日志",15f){exportLog()};row("返回",15f){closeModal()}
-        shade.addView(box,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER).apply{leftMargin=d(24.0);rightMargin=d(24.0)})
-        root.addView(shade,FrameLayout.LayoutParams(-1,-1));modal=shade;motion.enter(box,emptyList())
+        shade.addView(box,FrameLayout.LayoutParams(-1,(root.height*.88f).roundToInt().coerceAtLeast(d(260.0)),Gravity.CENTER).apply{leftMargin=d(18.0);rightMargin=d(18.0)})
+        root.addView(shade,FrameLayout.LayoutParams(-1,-1))
+        modal=shade;modalBack={closeModal()}
+        H37HelpPane(activity,theme,box,exportLog){closeModal()}.show()
+        motion.enter(box,emptyList())
     }
     private fun openVisualBox(title:String,onBack:()->Unit):Pair<LinearLayout,LinearLayout>{
         closeModal()
