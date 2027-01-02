@@ -1,5 +1,6 @@
 package top.jianpushibie.hymnstudio.nativeqa
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -7,12 +8,24 @@ import android.os.Bundle
 /** Independent P03-A source-derived lab. P02 journal stays active. */
 class LabActivity : Activity() {
     private var main:H37Main?=null
+    private var modernBack: android.window.OnBackInvokedCallback? = null
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         LabJournal.event("activity.create")
         if(android.os.Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false)
         main=H37Main(this){exportDiagnostics()}
         setContentView(main!!.create())
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val callback = android.window.OnBackInvokedCallback {
+                LabJournal.event("activity.back_invoked")
+                if (main?.back() != true) {
+                    if (!isTaskRoot || !moveTaskToBack(true)) finish()
+                }
+            }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            modernBack = callback
+        }
         LabJournal.event("activity.content_ready")
     }
     private fun exportDiagnostics(){
@@ -22,9 +35,17 @@ class LabActivity : Activity() {
             putExtra(Intent.EXTRA_TITLE,"HymnStudio-NativeQA-diagnostics.jsonl")
         },41)
     }
+    // API 33+ is registered via OnBackInvokedDispatcher. This path supports API 24–32.
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Legacy back dispatch retained for API 24-32")
     override fun onBackPressed(){if(main?.back()!=true)super.onBackPressed()}
-    override fun onDestroy(){main?.destroy();main=null;super.onDestroy()}
+    override fun onDestroy() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            modernBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            modernBack = null
+        }
+        main?.destroy(); main=null; super.onDestroy()
+    }
     override fun onResume() { super.onResume(); LabJournal.event("activity.resume") }
     override fun onPause() { LabJournal.event("activity.pause"); super.onPause() }
     override fun onStop() { LabJournal.event("activity.stop"); super.onStop() }

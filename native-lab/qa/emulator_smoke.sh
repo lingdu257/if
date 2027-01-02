@@ -66,6 +66,13 @@ tap warm tabBtnScore
 dump score_warm
 grep -F "$pkg:id/musicTitle" "$out/score_warm.xml"
 adb exec-out screencap -p > "$out/score-warm.png"
+tap score_warm tabBtnMetro
+dump metro_warm
+grep -F "$pkg:id/tvBigBpm" "$out/metro_warm.xml" >/dev/null
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+dump back_score
+grep -F "$pkg:id/musicTitle" "$out/back_score.xml" >/dev/null
 adb shell input keyevent KEYCODE_HOME
 sleep 1
 adb shell am start -W -n "$pkg/.LabActivity" > "$out/resume.txt"
