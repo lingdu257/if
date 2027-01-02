@@ -28,6 +28,7 @@ import kotlin.random.Random
 internal class H37Main(private val activity:Activity,private val exportLog:()->Unit) {
     private val prefs=activity.getSharedPreferences("h37_lab_ui",0)
     private val root=FrameLayout(activity)
+    private val wallpaper=H37WallpaperController(activity)
     private val ui=activity.layoutInflater.inflate(R.layout.h37_main,root,false) as LinearLayout
     private val theme=H37Theme(activity,H37Palettes.get(prefs.getString("theme","cyber")?:"cyber"),prefs.getString("material","velvet")?:"velvet")
     private val icons=H37Icons(activity)
@@ -47,6 +48,7 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
     private val baseSizes=mutableMapOf<TextView,Float>()
         private var revealAnimator:ValueAnimator?=null
     private var modal:FrameLayout?=null
+    private var modalBack:(()->Unit)?=null
     private lateinit var cover:TextView
     private val themeIds=intArrayOf(R.id.chipThCyber,R.id.chipThOled,R.id.chipThPaper,R.id.chipThWhite,R.id.chipThForest,R.id.chipThWarm)
     private val themeNames=listOf("cyber","oled","paper","white","forest","warm")
@@ -74,6 +76,10 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
     private fun toast(message:String)=Toast.makeText(activity,message,Toast.LENGTH_SHORT).show()
     private fun walk(v:View,fn:(View)->Unit){fn(v);if(v is ViewGroup)for(i in 0 until v.childCount)walk(v.getChildAt(i),fn)}
     fun create():View {
+        root.addView(wallpaper.layer,FrameLayout.LayoutParams(-1,-1))
+        wallpaper.layer.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,orr,ob->
+            if(r-l!=orr-ol||b-t!=ob-ot)wallpaper.refresh(theme.palette.key)
+        }
         root.addView(ui,FrameLayout.LayoutParams(-1,-1))
         root.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view:View){
@@ -218,7 +224,7 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
         // These retained original entry controls are not simulated or sent to the live service.
         intArrayOf(R.id.btnExpPlay,R.id.musicPlay,R.id.musicPrev,R.id.musicNext).forEach{pending(it,"P04 音频")}
         s(R.id.musicSeek).isEnabled=false
-        intArrayOf(R.id.r7Visual).forEach{pending(it,"P03/P05 视觉设置")}
+        tap(R.id.r7Visual){showVisualSettings()}
         intArrayOf(R.id.btnExpMin,R.id.musicWide).forEach{pending(it,"P06 窗口")}
         intArrayOf(R.id.r7NavLibrary,R.id.r7NavReq,R.id.musicLibrary,R.id.musicRequests,R.id.musicSync,R.id.musicImport,R.id.musicFolder,R.id.v49Scope).forEach{pending(it,"P03/P07 曲库与征集")}
         pending(R.id.musicOffset,"P04 歌词校准");pending(R.id.appUpdate,"P08 热更新")
@@ -300,6 +306,7 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
     }
     private fun render(){
         root.background=theme.shell()
+        wallpaper.refresh(theme.palette.key)
         applySystemBars()
         walk(ui){x->
             if(x is TextView){
@@ -351,7 +358,7 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
         actions.forEach{(id,name,caption)->chip(id,id==R.id.musicRequests);icon(id,"cg:$name",caption,16.0)}
         chip(R.id.musicLoop,loop!=0);icon(R.id.musicLoop,"cg:"+listOf("act_loop","act_loop","act_loop_one","act_shuffle")[loop],listOf("顺序","循环播放","单曲","随机")[loop],16.0)
         chip(R.id.v49Scope,false);chip(R.id.btnJianpu,jianpu);label(R.id.btnJianpu,if(jianpu)"简谱 开"else"简谱 关")
-        label(R.id.appUpdateInfo,"原生测试 P03-A · H37 界面迁移中")
+        label(R.id.appUpdateInfo,"原生测试 P03-B · H37 界面迁移中")
         t(R.id.lyricNow).setTextColor(if(theme.palette.light)c("textPrimary")else Color.parseColor("#F4FAFF"))
         t(R.id.lyricNow).setShadowLayer(d(if(theme.palette.light)2.0 else 7.0).toFloat(),0f,d(1.0).toFloat(),if(theme.palette.light)0x1A000000 else (c("textAccent") and 0xffffff) or 0x73000000)
         renderBpm();renderBeat();renderMix();applyFont();nav()
@@ -417,12 +424,97 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
             if(action!=null){t.background=theme.chip(false);t.setOnClickListener{action()}}
             box.addView(t,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=d(6.0)})
         }
-        row("使用帮助",22f);row("P03-A 独立界面实验。完整帮助与真实功能仍在迁移。",13f)
+        row("使用帮助",22f);row("P03-B 独立界面实验。完整帮助与真实功能仍在迁移。",13f)
         row("导出本地诊断日志",15f){exportLog()};row("返回",15f){closeModal()}
         shade.addView(box,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER).apply{leftMargin=d(24.0);rightMargin=d(24.0)})
         root.addView(shade,FrameLayout.LayoutParams(-1,-1));modal=shade;motion.enter(box,emptyList())
     }
-    private fun closeModal(){modal?.let{root.removeView(it)};modal=null;motion.cancel()}
-    fun back():Boolean{if(modal!=null){closeModal();return true};if(tab!="score"){switchTab("score");return true};return false}
-    fun destroy(){revealAnimator?.cancel();motion.cancel()}
+    private fun openVisualBox(title:String,onBack:()->Unit):Pair<LinearLayout,LinearLayout>{
+        closeModal()
+        val shade=FrameLayout(activity).apply{setBackgroundColor(0x8C000000.toInt());isClickable=true}
+        val box=LinearLayout(activity).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(d(16.0),d(16.0),d(16.0),d(16.0));background=theme.card(24.0)
+        }
+        val head=TextView(activity).apply{
+            text=title;textSize=22f;setTextColor(c("textPrimary"));setTypeface(Typeface.DEFAULT,Typeface.BOLD)
+            setPadding(d(6.0),0,d(6.0),d(12.0))
+        }
+        box.addView(head,LinearLayout.LayoutParams(-1,-2))
+        val body=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL}
+        val scroll=ScrollView(activity).apply{isFillViewport=false;addView(body,ScrollView.LayoutParams(-1,-2))}
+        box.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        shade.addView(box,FrameLayout.LayoutParams(-1, (root.height*.84f).roundToInt().coerceAtLeast(d(260.0)),Gravity.CENTER).apply{
+            leftMargin=d(22.0);rightMargin=d(22.0)
+        })
+        root.addView(shade,FrameLayout.LayoutParams(-1,-1));modal=shade;modalBack=onBack
+        motion.enter(box,emptyList())
+        return box to body
+    }
+    private fun visualRow(parent:LinearLayout,text:String,selected:Boolean=false,action:()->Unit):TextView{
+        val row=TextView(activity).apply {
+            this.text=text;textSize=16f;gravity=Gravity.CENTER_VERTICAL
+            setTextColor(theme.chipText(selected));background=theme.chip(selected)
+            setPadding(d(12.0),d(12.0),d(12.0),d(12.0));setOnClickListener{action()}
+        }
+        parent.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=d(8.0)})
+        return row
+    }
+    private fun showVisualSettings(){
+        val (box,body)=openVisualBox("视觉效果"){closeModal()}
+        val names=listOf("音乐可视化","高级音乐场景","封面光圈","低音律动强度","音乐频谱驱动","音频采样轨道","悬浮球风格","胶囊风格","视觉质量","圣光特效","节拍器舞台","四季特效与性能面板","四季氛围","四季粒子密度","四季高潮特效","四季性能档位")
+        names.forEach{label->visualRow(body,"$label · 迁移中"){toast("原生测试：$label 尚未实现")}}
+        visualRow(body,"主题意境背景 · ${wallpaper.name(theme.palette.key)}"){showWallpaperSettings()}
+        visualRow(box,"返回"){closeModal()}
+    }
+    private fun showWallpaperSettings(){
+        val (box,body)=openVisualBox("主题意境背景"){showVisualSettings()}
+        val key=theme.palette.key
+        val names=H37BackgroundCatalog.names(key)
+        val options=listOf("random","song","reroll")+(0..7).map{it.toString()}
+        val labels=listOf("每次启动随机","切歌自动换图","立即换一张背景")+names.map{"固定 · $it"}
+        var candidate=wallpaper.mode
+        val status=TextView(activity).apply{textSize=13f;setTextColor(c("textSecondary"));gravity=Gravity.CENTER;setPadding(0,d(6.0),0,d(8.0))}
+        val preview=H37WallpaperPreview(activity,theme)
+        // Keep the preview visible while scrolling the choices.
+        box.addView(preview,1,LinearLayout.LayoutParams(-1,d(130.0)))
+        box.addView(status,2,LinearLayout.LayoutParams(-1,-2))
+        var demoStart=SystemClock.elapsedRealtime()
+        var lastPreview=-1
+        val rows=ArrayList<TextView>()
+        fun update(){
+            if(!preview.isAttachedToWindow)return
+            val idx=when(candidate){
+                "random"->wallpaper.index(key)
+                "song","reroll"->(wallpaper.index(key)+1+((SystemClock.elapsedRealtime()-demoStart)/2400L).toInt())%8
+                else->candidate.toInt()
+            }
+            status.text=when(candidate){
+                "random"->"启动随机 · 当前：${names[idx]}"
+                "song"->"切歌换图演示 · ${names[idx]}"
+                "reroll"->"随机换图演示 · ${names[idx]}"
+                else->"高定预览 · ${names[idx]}"
+            }
+            if(idx!=lastPreview&&preview.width>0&&preview.height>0){
+                lastPreview=idx;wallpaper.preview(key,idx,preview.width,preview.height,preview)
+            }
+        }
+        val tick=object:Runnable{
+            override fun run(){if(preview.isAttachedToWindow){update();preview.postDelayed(this,240)}}
+        }
+        options.forEachIndexed{i,value->
+            val row=visualRow(body,labels[i],candidate==value){
+                candidate=value;demoStart=SystemClock.elapsedRealtime();lastPreview=-1
+                rows.forEachIndexed{j,r->r.background=theme.chip(options[j]==candidate);r.setTextColor(theme.chipText(options[j]==candidate))}
+                update()
+            }
+            rows.add(row)
+        }
+        visualRow(box,"确认",true){wallpaper.commit(key,candidate);showVisualSettings()}
+        visualRow(box,"返回"){showVisualSettings()}
+        preview.post(tick)
+    }
+    private fun closeModal(){wallpaper.cancelPreview();modal?.let{root.removeView(it)};modal=null;modalBack=null;motion.cancel()}
+    fun back():Boolean{if(modal!=null){val action=modalBack;if(action!=null)action()else closeModal();return true};if(tab!="score"){switchTab("score");return true};return false}
+    fun destroy(){closeModal();revealAnimator?.cancel();motion.cancel();wallpaper.destroy()}
 }

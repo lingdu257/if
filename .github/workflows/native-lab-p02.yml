@@ -1,4 +1,4 @@
-name: NativeQA P03A source-derived shell checks
+name: NativeQA P03B source-derived shell checks
 on:
   push:
     branches: [native-v53-lab-20270101]
@@ -47,7 +47,7 @@ jobs:
           apk=native-lab/app/build/outputs/apk/debug/app-debug.apk
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/aapt" dump badging "$apk" | tee "$out/badging.txt"
-          grep -F "package: name='top.jianpushibie.hymnstudio.nativeqa' versionCode='2'" "$out/badging.txt"
+          grep -F "package: name='top.jianpushibie.hymnstudio.nativeqa' versionCode='3'" "$out/badging.txt"
           "$bt/aapt" dump permissions "$apk" | tee "$out/permissions.txt"
           ! grep -E 'uses-permission|permission: ' "$out/permissions.txt"
           "$bt/apksigner" verify --verbose --print-certs "$apk" | tee "$out/signature.txt"
@@ -77,19 +77,19 @@ jobs:
       - name: Package only verified experiment
         run: |
           mkdir -p native-lab/qa-delivery
-          name="HymnStudio-NativeQA-P03A-${GITHUB_SHA:0:8}.apk"
+          name="HymnStudio-NativeQA-P03B-${GITHUB_SHA:0:8}.apk"
           cp native-lab/app/build/outputs/apk/debug/app-debug.apk "native-lab/qa-delivery/$name"
           sha256sum "native-lab/qa-delivery/$name" > native-lab/qa-delivery/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: HymnStudio-NativeQA-P03A-${{ github.sha }}
+          name: HymnStudio-NativeQA-P03B-${{ github.sha }}
           path: native-lab/qa-delivery/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NativeQA-P03A-evidence-${{ github.sha }}
+          name: NativeQA-P03B-evidence-${{ github.sha }}
           path: |
             native-lab/qa-evidence/
             native-lab/app/build/test-results/
