@@ -25,3 +25,8 @@ Scope: independent public lab branch, P02 offline startup only. No production so
 - Static source audit advanced; verified 17 candidate ZIP module bytes, recorded 167 declared R7 main view IDs, 6 palettes x 38 color slots, 3 material modes, 18 motion families, 53 icon IDs. Existing 48-background inventory retained. Ledger 354 -> 428 rows; all six formerly broad P03 mappings narrowed to concrete declarations.
 - Readiness and acceptance checklist: [P03 reference checkpoint](docs/p03-reference-checkpoint.md). No production code/data uploaded. Reproducible independent rebuild and full diagnostic export/ANR/native-death tests remain unverified; P02 startup gate still verified.
 - P01 dynamic reference remains blocked; P03 implementation not begun. Current stable H37 navigation/visual/theme/back capture is the next external input. No need to install P02. No fresh CI build for this docs-only checkpoint.
+
+## Owner instruction / P03-A implementation — 2027-01-02
+- Owner explicitly requires source-first functional preservation without asking for old-device recording. Source-based development proceeds; runtime visual A/B remains unverified and is not waived for final parity. P03-A is a partial increment, not a P03 pass.
+- Native R7 main layout (144 expanded UI IDs); 6 exact palettes with 38 slots each; 53 mono + 39 colored icon command sets; 18-family motion math and 72 golden rows generated from actual pure H37 JS. Added native interactions and test-only diagnostics. Runtime-dependent features not implemented remain explicitly deferred.
+- See [P03-A scope, tests and remaining work](docs/p03a-implementation.md). Build/CI result pending. Continue exactly from P03-A after checks, not P04. No Release, no official APK or cloud modifications.

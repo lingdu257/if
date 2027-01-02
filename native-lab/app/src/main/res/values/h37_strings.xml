@@ -1,0 +1,117 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <string name="h37_0" formatted="false">圣诗工坊</string>
+  <string name="h37_1" formatted="false">HYMN STUDIO</string>
+  <string name="h37_2" formatted="false">○ 音乐就绪</string>
+  <string name="h37_3" formatted="false">♪</string>
+  <string name="h37_4" formatted="false">BPM</string>
+  <string name="h37_5" formatted="false">◎</string>
+  <string name="h37_6" formatted="false">悬浮球</string>
+  <string name="h37_7" formatted="false">✦</string>
+  <string name="h37_8" formatted="false">视觉</string>
+  <string name="h37_9" formatted="false">?</string>
+  <string name="h37_10" formatted="false">帮助</string>
+  <string name="h37_11" formatted="false">×</string>
+  <string name="h37_12" formatted="false">关闭</string>
+  <string name="h37_13" formatted="false">1</string>
+  <string name="h37_14" formatted="false">2</string>
+  <string name="h37_15" formatted="false">3</string>
+  <string name="h37_16" formatted="false">4</string>
+  <string name="h37_17" formatted="false">5</string>
+  <string name="h37_18" formatted="false">6</string>
+  <string name="h37_19" formatted="false">▶</string>
+  <string name="h37_20" formatted="false">100</string>
+  <string name="h37_21" formatted="false"> 拍/分</string>
+  <string name="h37_22" formatted="false">行板 · 舒缓</string>
+  <string name="h37_23" formatted="false">测速</string>
+  <string name="h37_24" formatted="false">随机</string>
+  <string name="h37_25" formatted="false">-5</string>
+  <string name="h37_26" formatted="false">-1</string>
+  <string name="h37_27" formatted="false">+1</string>
+  <string name="h37_28" formatted="false">+5</string>
+  <string name="h37_29" formatted="false">拍号与节奏细分</string>
+  <string name="h37_30" formatted="false">1/4</string>
+  <string name="h37_31" formatted="false">2/4</string>
+  <string name="h37_32" formatted="false">3/4</string>
+  <string name="h37_33" formatted="false">4/4</string>
+  <string name="h37_34" formatted="false">5/4</string>
+  <string name="h37_35" formatted="false">6/8</string>
+  <string name="h37_36" formatted="false">♩ 四分</string>
+  <string name="h37_37" formatted="false">♫ 八分</string>
+  <string name="h37_38" formatted="false">♬ 三连音</string>
+  <string name="h37_39" formatted="false">𝅘𝅥𝅯 十六分</string>
+  <string name="h37_40" formatted="false">节拍器音色</string>
+  <string name="h37_41" formatted="false">经典木鱼</string>
+  <string name="h37_42" formatted="false">机械发条</string>
+  <string name="h37_43" formatted="false">电子蜂鸣</string>
+  <string name="h37_44" formatted="false">架子鼓音</string>
+  <string name="h37_45" formatted="false">牧牛铃铛</string>
+  <string name="h37_46" formatted="false">清脆击掌</string>
+  <string name="h37_47" formatted="false">柔和琴键</string>
+  <string name="h37_48" formatted="false">水滴清音</string>
+  <string name="h37_49" formatted="false">中文报数</string>
+  <string name="h37_50" formatted="false">背景主题与音量</string>
+  <string name="h37_51" formatted="false">极光</string>
+  <string name="h37_52" formatted="false">霓虹</string>
+  <string name="h37_53" formatted="false">宣纸</string>
+  <string name="h37_54" formatted="false">云雾</string>
+  <string name="h37_55" formatted="false">深林</string>
+  <string name="h37_56" formatted="false">琥珀</string>
+  <string name="h37_57" formatted="false">丝绒哑瓷</string>
+  <string name="h37_58" formatted="false">黑胶木艺</string>
+  <string name="h37_59" formatted="false">硬件键帽</string>
+  <string name="h37_60" formatted="false">字体大小 100%</string>
+  <string name="h37_61" formatted="false">总音量 90%</string>
+  <string name="h37_62" formatted="false">节拍音量 200%</string>
+  <string name="h37_63" formatted="false">中文语音 300%</string>
+  <string name="h37_64" formatted="false">防微信/手机录音打断</string>
+  <string name="h37_65" formatted="false">独立闹钟通道，录音时不静音、不暂停</string>
+  <string name="h37_66" formatted="false">开启</string>
+  <string name="h37_67" formatted="false">首拍重音强调</string>
+  <string name="h37_68" formatted="false">也可直接点击顶部 1–6 拍块自定义强/普/静音</string>
+  <string name="h37_69" formatted="false">开启</string>
+  <string name="h37_70" formatted="false">触觉微震同步</string>
+  <string name="h37_71" formatted="false">随真实音频播放头输出轻震动，声画震合一</string>
+  <string name="h37_72" formatted="false">开启</string>
+  <string name="h37_73" formatted="false">动画交互音效</string>
+  <string name="h37_74" formatted="false">独立控制点击与形变操作音效，不影响节拍、人声、伴奏或震动</string>
+  <string name="h37_75" formatted="false">关闭</string>
+  <string name="h37_76" formatted="false">播放与节拍常亮</string>
+  <string name="h37_77" formatted="false">诗歌播放或节拍器运行期间保持屏幕常亮，关闭后恢复系统息屏</string>
+  <string name="h37_78" formatted="false">开启</string>
+  <string name="h37_79" formatted="false">GPU 性能监控浮标</string>
+  <string name="h37_80" formatted="false">顶部实时显示 GPU 硬件加速状态、帧率、JS 耗时与设备性能档位</string>
+  <string name="h37_81" formatted="false">关闭</string>
+  <string name="h37_82" formatted="false">正在播放 · HYMN STUDIO</string>
+  <string name="h37_83" formatted="false">未选择诗歌</string>
+  <string name="h37_84" formatted="false">本地音乐 · LRC</string>
+  <string name="h37_85" formatted="false">请选择曲目</string>
+  <string name="h37_86" formatted="false">○ 待机声纹</string>
+  <string name="h37_87" formatted="false">简谱 开</string>
+  <string name="h37_88" formatted="false">00:00 / 00:00</string>
+  <string name="h37_89" formatted="false">顺序</string>
+  <string name="h37_90" formatted="false">|◀</string>
+  <string name="h37_91" formatted="false">▶</string>
+  <string name="h37_92" formatted="false">▶|</string>
+  <string name="h37_93" formatted="false">全屏</string>
+  <string name="h37_94" formatted="false">双轨混音 · MIXER</string>
+  <string name="h37_95" formatted="false">伴奏 100%</string>
+  <string name="h37_96" formatted="false">人声 0%</string>
+  <string name="h37_97" formatted="false">伴奏</string>
+  <string name="h37_98" formatted="false">人声</string>
+  <string name="h37_99" formatted="false">合唱</string>
+  <string name="h37_100" formatted="false">跟唱</string>
+  <string name="h37_101" formatted="false">播放范围：全部歌曲</string>
+  <string name="h37_102" formatted="false">圣诗曲库</string>
+  <string name="h37_103" formatted="false">检查更新</string>
+  <string name="h37_104" formatted="false">歌曲征集</string>
+  <string name="h37_105" formatted="false">歌词校准</string>
+  <string name="h37_106" formatted="false">导入</string>
+  <string name="h37_107" formatted="false">应用更新</string>
+  <string name="h37_108" formatted="false">打开下载目录</string>
+  <string name="h37_109" formatted="false">应用 1.10.0 · JS热更新 内置基础版</string>
+  <string name="h37_110" formatted="false">音乐空间</string>
+  <string name="h37_111" formatted="false">节拍器</string>
+  <string name="h37_112" formatted="false">圣诗曲库</string>
+  <string name="h37_113" formatted="false">歌曲征集</string>
+</resources>

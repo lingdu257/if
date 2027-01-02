@@ -6,8 +6,8 @@ android {
         applicationId = "top.jianpushibie.hymnstudio.nativeqa"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-P02-lab"
+        versionCode = 2
+        versionName = "0.2.0-P03A-lab"
         val sha = providers.environmentVariable("GITHUB_SHA").orNull
             ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "local"
         buildConfigField("String","LAB_COMMIT", "\"$sha\"")
