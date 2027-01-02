@@ -75,6 +75,14 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
     private fun walk(v:View,fn:(View)->Unit){fn(v);if(v is ViewGroup)for(i in 0 until v.childCount)walk(v.getChildAt(i),fn)}
     fun create():View {
         root.addView(ui,FrameLayout.LayoutParams(-1,-1))
+        root.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view:View){
+                applySystemBars()
+                view.requestApplyInsets()
+                LabJournal.event("p03.native.root.attached")
+            }
+            override fun onViewDetachedFromWindow(view:View){}
+        })
         // Insets are applied outside the extracted layout so its exact dp padding is retained.
         root.setOnApplyWindowInsetsListener{view,insets->
             if(Build.VERSION.SDK_INT>=30){
@@ -277,16 +285,22 @@ internal class H37Main(private val activity:Activity,private val exportLog:()->U
             t(id).setPadding(0,d(5.0),0,d(4.0))
         }
     }
-    private fun render(){
-        root.background=theme.shell()
+    private fun applySystemBars(){
+        // PhoneWindow.getInsetsController() can throw before a DecorView exists.
+        // Use the attached View controller both initially and on theme changes.
+        if (!root.isAttachedToWindow) return
         if(Build.VERSION.SDK_INT>=30){
             val flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            activity.window.insetsController?.setSystemBarsAppearance(if(theme.palette.light)flags else 0,flags)
+            root.windowInsetsController?.setSystemBarsAppearance(if(theme.palette.light)flags else 0,flags)
         }
         @Suppress("DEPRECATION")
         activity.window.statusBarColor=c("swatch")
         @Suppress("DEPRECATION")
         activity.window.navigationBarColor=c("swatch")
+    }
+    private fun render(){
+        root.background=theme.shell()
+        applySystemBars()
         walk(ui){x->
             if(x is TextView){
                 val name=runCatching{activity.resources.getResourceEntryName(x.id)}.getOrDefault("")

@@ -102,7 +102,7 @@ python3 - "$out/diagnostics.jsonl" <<'PY'
 import json,sys
 r=[json.loads(l) for l in open(sys.argv[1])]
 e={x['event'] for x in r}
-assert {'process.start','activity.create','activity.content_ready','activity.resume','activity.pause','p03.tab.metro','p03.tab.score','p03.theme.warm'} <= e,e
+assert {'process.start','activity.create','activity.content_ready','activity.resume','activity.pause','p03.native.root.attached','p03.native.render.end','p03.tab.metro','p03.tab.score','p03.theme.warm'} <= e,e
 assert any(x.startswith('p03.motion.family.') for x in e),e
 assert all(x['package']=='top.jianpushibie.hymnstudio.nativeqa' and x['sdk']==36 for x in r)
 assert 'process.uncaught' not in e
